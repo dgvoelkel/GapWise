@@ -61,6 +61,7 @@ export type Prefs = {
   buffer: number
   pace: "relaxed" | "normal" | "brisk"
   avoidLong: boolean
+  /** No longer shown or read (heuristic eval P2-5); kept so saved sessions still load. */
   style: "ahead" | "moment"
   accessible?: boolean
   energy?: "any" | Energy

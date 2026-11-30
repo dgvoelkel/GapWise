@@ -26,7 +26,7 @@ test("Right Now deducts a planned activity and restores the minutes on undo", as
   await card(page, "Print assignment")
     .getByRole("button", { name: "Add to gap", exact: true })
     .click()
-  await expect(usable(page)).toHaveText("38 usable minutes")
+  await expect(usable(page)).toHaveText("38 minutes still available")
   await expect(page.locator(".time-equation")).toContainText(
     "10 min planned (incl. setup)",
   )
@@ -45,7 +45,7 @@ test("an activity added in Plan shows the same remaining time in Right Now", asy
     .locator(".plan-time-balance h2 strong")
     .textContent()
   await nav(page, "Right Now").click()
-  await expect(usable(page)).toHaveText(`${available} usable minutes`)
+  await expect(usable(page)).toHaveText(`${available} minutes still available`)
   await expect(page.locator(".time-equation")).toContainText(
     "35 min planned (incl. setup)",
   )
@@ -67,8 +67,8 @@ test("advancing the clock does not subtract elapsed activity time twice", async 
   await page.getByRole("button", { name: /^Planning clock/ }).click()
   await dialog(page).getByLabel("Time used for Right Now").fill("11:30")
   await dialog(page).getByRole("button", { name: "Done", exact: true }).click()
-  await expect(usable(page)).toHaveText("25 usable minutes")
-  await expect(page.locator(".time-equation")).toContainText("30 min gap")
+  await expect(usable(page)).toHaveText("25 minutes still available")
+  await expect(page.locator(".time-equation")).toContainText("30 min left of 70")
   await expect(page.locator(".time-equation")).not.toContainText("min planned")
   await expect(page.locator(".time-equation")).toContainText("0 min walking")
 })

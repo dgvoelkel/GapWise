@@ -3,6 +3,7 @@ import {
   type Activity,
   type Gap,
   DAYS,
+  allGaps,
   atLocation,
   deadlineLabel,
   energyOf,
@@ -66,10 +67,17 @@ export default function ActivityDetails({
     !booking &&
     !assignment &&
     (gap.day > 0 || gap.end > state.now)
+  const whole = gap && allGaps(state.cs, state.prefs).find((g) => g.key === gap.key)
+  const gapLabel =
+    gap && whole && gap.total === whole.total
+      ? "Gap between commitments"
+      : gap && whole && gap.end === whole.end && gap.start === state.now
+        ? `Left of your ${whole.total} min gap (it’s ${fmt(state.now)})`
+        : "Time before your next stop"
   const rows: [string, number][] =
     e && gap
       ? [
-          ["Time until next commitment", gap.total],
+          [gapLabel, gap.total],
           ["Walk to activity", -e.t1],
           ["Setup time", -e.setup],
           ...(e.wait > 0
@@ -161,10 +169,10 @@ export default function ActivityDetails({
                 </div>
               </dl>
               <p className="small muted">
-                The complete route takes {e.t1 + e.t2} min walking. That’s{" "}
+                The complete route takes {e.t1 + e.t2} min walking.{" "}
                 {e.extraTravel <= 1
-                  ? "little or no extra detour"
-                  : `${e.extraTravel} min more than walking directly`}{" "}
+                  ? "It’s on your way"
+                  : `That’s ${e.extraTravel} min more than walking directly`}{" "}
                 to {gap.next.location}.
               </p>
             </section>

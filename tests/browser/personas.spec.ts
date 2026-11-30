@@ -3,6 +3,7 @@ import {
   assertClean,
   cancelCommitment,
   card,
+  commitment,
   dialog,
   nav,
   notice,
@@ -78,12 +79,12 @@ test("Ryan: canceling the advisor meeting merges two gaps, reports the new lengt
   await cancelCommitment(page, "Advisor meeting")
   await expect(notice(page)).toContainText("11:50 AM–2:00 PM gap is now 2 hr 10 min")
   await expect(notice(page)).toContainText("126 usable minutes")
-  const merged = page.getByRole("button", { name: /^Select 11:50 AM gap, 126 usable minutes/ })
+  const merged = page.getByRole("button", { name: /^Select 11:50 AM gap: Free gap 126 min usable/ })
   await expect(merged).toBeVisible()
   await expect(page.getByRole("button", { name: /^Select 1:30 PM gap/ })).toHaveCount(0)
   await merged.click()
   await expect(page.getByRole("button", { name: "Rest in room", exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Keep this gap open", exact: true }).click()
+  await page.getByRole("button", { name: "Keep this gap open", exact: true }).first().click()
   await expect(page.locator(".assignment-card")).toContainText("Gap kept open")
   const saved = await readState(page)
   expect(Object.values(saved.assign)).toEqual([{ kind: "open" }])
@@ -98,9 +99,7 @@ test("Stella at 11:00: raising the Finance buffer to 10 lowers usable time by 5,
   await expect(usable(page)).toContainText("48")
   await expect(page.locator(".now-map-strip")).toBeVisible()
   await nav(page, "Plan").click()
-  await page
-    .getByRole("button", { name: "Edit FINE 3010 · Financial Management", exact: true })
-    .click()
+  await commitment(page, "FINE 3010 · Financial Management").click()
   await dialog(page).getByLabel("Arrival buffer").selectOption("10")
   await dialog(page).getByRole("button", { name: "Save changes" }).click()
   await expect(notice(page)).toContainText("from 48 to 43 minutes before FINE 3010")
@@ -109,10 +108,10 @@ test("Stella at 11:00: raising the Finance buffer to 10 lowers usable time by 5,
   await showAll(page)
   await expect(card(page, "Print assignment")).toContainText("Comfortable")
   await expect(card(page, "Print assignment")).toContainText("Goldring/Woldenberg")
-  await expect(card(page, "Print assignment")).toContainText("Little or no extra detour")
+  await expect(card(page, "Print assignment")).toContainText("On your way")
   await expect(card(page, "Coffee")).toContainText("Comfortable")
   await expect(card(page, "Coffee")).toContainText("Goldring/Woldenberg")
-  await expect(card(page, "Coffee")).toContainText("Little or no extra detour")
+  await expect(card(page, "Coffee")).toContainText("On your way")
   await expect(card(page, "Lunch").locator(".fit-badge")).toHaveText(/Tight/)
   await expect(page.locator(".disclosure", { hasText: "Combine two short" })).toContainText(
     "Print assignment + Coffee",
@@ -150,7 +149,7 @@ test("Chloe at 12:00: the workout doesn't fit, canceling the 1:00 class merges t
   await expect(usable(page)).toContainText("170")
   await showAll(page)
   await expect(card(page, "Workout").locator(".fit-badge")).toHaveText(/Comfortable/)
-  await page.getByRole("button", { name: "Keep this gap open", exact: true }).click()
+  await page.getByRole("button", { name: "Keep this gap open", exact: true }).first().click()
   await expect(page.locator(".assignment-card")).toContainText("This time is yours.")
   // The talk's 4:15–5:15 window only fits Wednesday's 4:00–5:30 gap.
   await nav(page, "Activities").click()
@@ -194,9 +193,22 @@ test("when map tiles are blocked the fallback message shows and the options list
   await page.locator(".map-option").nth(1).click()
   await expect(page.locator(".map-selected-activity")).toContainText("Lunch")
   await expect(page.locator(".map-route-strip")).toContainText("7 min direct")
+  // No dead space, no legend for pins nobody can see, and the route in words.
+  await expect(page.locator(".map-legend")).toHaveCount(0)
+  expect((await page.locator(".map-canvas").boundingBox())!.height).toBeLessThan(140)
+  await expect(page.locator(".route-text")).toContainText("Start: SPHU 3170 · Foundations of Epidemiology, Howard-Tilton Library → 5 min")
+  await expect(page.locator(".route-text")).toContainText("Lunch, LBC")
+  await expect(page.locator(".route-text")).toContainText("Next: FINE 3010")
   await nav(page, "Right Now").click()
   await expect(page.locator(".now-map-strip .campus-map-fallback")).toBeVisible()
+  await expect(page.locator(".now-map-strip .route-text")).toBeVisible()
   await expect(usable(page)).toContainText("48")
+  // With the block gone, Retry loads the map.
+  await page.unroute("**/tiles.openfreemap.org/**")
+  await page.locator(".now-map-strip").getByRole("button", { name: "Retry map" }).click()
+  await expect(page.locator(".now-map-strip .campus-map-fallback")).toHaveCount(0)
+  await expect(page.locator(".now-map-strip .maplibregl-canvas")).toBeVisible()
+  await expect(page.locator(".now-map-strip .campus-map-loading")).toHaveCount(0, { timeout: 20000 })
 })
 
 test("switching student from Settings asks before discarding changes and resets to the new persona", async ({
@@ -226,7 +238,12 @@ test("the help sheet describes the current tab and lists the persona's tasks", a
   await open(page, "persona=chloe&t=12:00&tab=plan&day=0")
   await page.getByRole("button", { name: "Help for this tab" }).click()
   await expect(dialog(page)).toContainText("About Plan")
+  await dialog(page).getByRole("button", { name: "Things to try" }).click()
   await expect(dialog(page)).toContainText("Plan Thursday, or don't")
+  // Only this tab's tasks, with the bio folded away.
+  await expect(dialog(page).locator(".help-tasks li")).toHaveCount(2)
+  await expect(dialog(page)).not.toContainText("keep the new gap open")
+  await expect(dialog(page).getByText("First-year master's student")).toBeHidden()
   await dialog(page).getByRole("button", { name: "Got it" }).click()
   await expect(dialog(page)).toHaveCount(0)
 })
@@ -250,6 +267,7 @@ test("after adding one activity on Right Now, the remaining time in the same gap
   await page
     .getByRole("region", { name: "Remaining available time" })
     .getByRole("button", { name: "Keep remaining time open" })
+    .first()
     .click()
   await expect(page.getByRole("region", { name: "Remaining available time" })).toContainText("kept open")
   await undo(page)

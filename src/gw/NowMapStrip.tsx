@@ -1,6 +1,13 @@
+import { useState } from "react"
 import { ArrowUpRight, Flag, Footprints, LocateFixed } from "lucide-react"
 import { type Eval, type Gap, type Sequence } from "./logic"
-import CampusMapGL, { type MapPin, routeLegs } from "./map/CampusMapGL"
+import CampusMapGL, {
+  type MapPin,
+  type MapStatus,
+  routeLegs,
+} from "./map/CampusMapGL"
+import RouteText from "./RouteText"
+import { detourLabel } from "./copy"
 import { Button } from "./ui"
 
 type Props = {
@@ -23,6 +30,8 @@ export default function NowMapStrip({
   onSelect,
   onMap,
 }: Props) {
+  const [mapStatus, setMapStatus] = useState<MapStatus>("loading")
+  const mapFailed = mapStatus === "failed"
   const options = evaluations
     .map((e, index) => ({ e, number: index + 1 }))
     .filter(({ e }, index) => index < 3 || e.a.id === selectedId)
@@ -55,16 +64,17 @@ export default function NowMapStrip({
       place: e.loc,
       kind: "option" as const,
       number,
+      title: e.a.title,
       selected: selected?.a.id === e.a.id,
       label: `Suggestion ${number}: ${e.a.title}, ${e.loc}, ${
         e.t1 + e.t2
-      } minutes total walking, ${e.extraTravel} minutes extra detour`,
+      } minutes total walking, ${detourLabel(e.extraTravel)}`,
     })),
   ]
 
   return (
     <section
-      className="now-map-strip"
+      className={`now-map-strip ${mapFailed ? "is-map-failed" : ""}`}
       aria-label="Suggestions along your route"
     >
       <header className="now-strip-heading">
@@ -72,7 +82,7 @@ export default function NowMapStrip({
           {sequence
             ? "Your planned route"
             : options.length
-              ? "Suggestions on your way"
+              ? "Suggestions along your route"
               : "Your walk to the next commitment"}
         </span>
         <Button
@@ -94,8 +104,17 @@ export default function NowMapStrip({
           }}
           onTap={() => onMap(gap, selected?.a.id, selected?.loc)}
           tapLabel="Open full map for this gap"
+          onStatusChange={setMapStatus}
+          labels="route"
         />
       </div>
+      {mapFailed && (
+        <RouteText
+          gap={gap}
+          evaluations={route}
+          startTitle={gap.prev.title}
+        />
+      )}
       <div className="now-strip-key">
         <span>
           <LocateFixed size={13} />
@@ -115,7 +134,7 @@ export default function NowMapStrip({
         <span>
           <Footprints size={14} />
           {walking} min total walk
-          <b>+{extra} min detour</b>
+          {route.length > 0 && <b>{detourLabel(extra)}</b>}
         </span>
       </div>
     </section>

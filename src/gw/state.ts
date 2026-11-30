@@ -38,6 +38,8 @@ export type State = {
   now: number
   assign: Record<string, Assignment>
   dismissed: Record<string, string[]>
+  /** Map "Show labels" choice; undefined = decide by device. */
+  mapLabels?: boolean
 }
 export const assignmentIds = (a: Assignment) =>
   a.kind === "act" ? (a.ids ?? [a.id]) : []

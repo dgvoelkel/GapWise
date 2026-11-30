@@ -28,12 +28,22 @@ test("adding an activity to the current gap, viewing details, undoing, and compl
   await page.keyboard.press("Escape")
   await page.locator(".assignment-card").getByRole("button", { name: "Mark completed" }).click()
   await expect(page.locator(".assignment-card")).toContainText("Completed")
+  // Undo names the state it brings back.
+  await undo(page)
+  await expect(notice(page)).toHaveText("Print assignment is unfinished again.")
+  await expect(page.locator(".assignment-card")).toContainText("Planned in this gap")
+  await page.locator(".assignment-card").getByRole("button", { name: "Mark completed" }).click()
   await nav(page, "Activities").click()
+  // Messages don't follow you to another tab.
+  await expect(page.locator(".app-toast")).toHaveCount(0)
   await expect(card(page, "Print assignment")).toHaveCount(0)
   await page.getByRole("button", { name: "Completed", exact: true }).click()
   await expect(card(page, "Print assignment")).toContainText("Completed")
-  await undo(page)
+  await card(page, "Print assignment").getByRole("button", { name: "Mark unfinished Print assignment" }).click()
   await expect(card(page, "Print assignment")).toHaveCount(0)
+  await undo(page)
+  await expect(notice(page)).toHaveText("Print assignment is completed again.")
+  await expect(card(page, "Print assignment")).toContainText("Completed")
 })
 
 test("creating, editing, and deleting an activity flows through the forms with validation", async ({
@@ -53,7 +63,7 @@ test("creating, editing, and deleting an activity flows through the forms with v
   await dialog(page).getByLabel("Preferred end").fill("16:00")
   await dialog(page).getByRole("button", { name: "Save activity" }).click()
   await expect(card(page, "Return library book")).toContainText("Howard-Tilton Library")
-  await card(page, "Return library book").getByRole("button", { name: "Edit" }).click()
+  await card(page, "Return library book").getByRole("button", { name: "Edit Return library book", exact: true }).click()
   await dialog(page).getByLabel("Duration (minutes)").fill("15")
   await dialog(page).getByRole("button", { name: "Save changes" }).click()
   await expect(card(page, "Return library book")).toContainText("15 min")
@@ -84,7 +94,7 @@ test("the planning clock shrinks the current gap and a later clock passes it", a
   await dialog(page).getByLabel("Time used for Right Now").fill("11:30")
   await dialog(page).getByRole("button", { name: "Done" }).click()
   await expect(page.locator(".time-summary")).toContainText("18")
-  await expect(page.locator(".time-summary")).toContainText("30 min gap")
+  await expect(page.locator(".time-summary")).toContainText("30 min left of 70 (it’s 11:30 AM)")
 })
 
 test("settings changes recalculate the preview and the current gap", async ({ page }) => {

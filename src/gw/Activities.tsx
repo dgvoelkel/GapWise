@@ -133,6 +133,7 @@ export default function Activities({
               <Button
                 variant="secondary"
                 size="small"
+                aria-label={`Edit ${a.title}`}
                 onClick={() => onEdit(a)}
               >
                 <Pencil size={13} />

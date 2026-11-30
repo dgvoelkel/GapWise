@@ -45,7 +45,7 @@ test("every persona schedule is valid, uses known places, and has no overlaps", 
     for (const a of p.activities)
       for (const loc of a.locations)
         assert.ok(walking[loc as keyof typeof walking], `${id}: unknown place ${loc}`)
-    assert.ok(p.tasks.length >= 2)
+    assert.ok(Object.values(p.tasks).flat().length >= 2)
   }
 })
 

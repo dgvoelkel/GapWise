@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { ArrowRight, Flag, Footprints, LocateFixed, MapPin } from "lucide-react"
+import { ArrowRight, Check, Flag, Footprints, LocateFixed, MapPin, Tag, X } from "lucide-react"
 import {
   type Eval,
   type Gap,
@@ -11,10 +11,18 @@ import {
   rank,
 } from "./logic"
 import { type State, assignedSequence, availableActivities } from "./state"
-import CampusMapGL, { type MapPin as MapPinSpec, routeLegs } from "./map/CampusMapGL"
+import { remainingWindow } from "./plan-time"
+import CampusMapGL, {
+  type MapPin as MapPinSpec,
+  type MapPopup,
+  type MapStatus,
+  routeLegs,
+} from "./map/CampusMapGL"
+import RouteText from "./RouteText"
 import { MAP_FILTERS, type MapFilter, activityIcon, matchesFilter } from "./map/filters"
 import { FitBadge, PriorityTag } from "./components"
 import { type GapActions } from "./GapWorkspace"
+import { detourLabel } from "./copy"
 import { Button } from "./ui"
 
 export type Selection = {
@@ -30,25 +38,37 @@ export function selectedEvaluation(
   if (!a || !g) return undefined
   return evaluate(atLocation(a, selection.location), g, state.prefs)
 }
+/** Touch screens have no hover, so names are shown unless turned off. */
+const touchOnly = () => !window.matchMedia?.("(hover: hover)").matches
+
 export default function MapPanel({
   state,
   gap,
+  planned,
   selection,
   actions,
   onPlan,
+  onLabels,
   full = false,
 }: {
   state: State
   gap?: Gap
+  planned: Eval[]
   selection: Selection
   actions: GapActions
   onGap: (g: Gap) => void
   onCommitment: (id: string) => void
   onPlan: () => void
+  onLabels: (show: boolean) => void
   full?: boolean
 }) {
   const [filter, setFilter] = useState<MapFilter>("all")
   const [place, setPlace] = useState<string>()
+  const [mapStatus, setMapStatus] = useState<MapStatus>("loading")
+  // The option whose pin was tapped: its card opens on the map itself.
+  const [popupId, setPopupId] = useState<string>()
+  const showLabels = state.mapLabels ?? touchOnly()
+  const mapFailed = mapStatus === "failed"
   const panel = useRef<HTMLElement>(null)
   const reveal = (selector: string) =>
     requestAnimationFrame(() =>
@@ -68,14 +88,25 @@ export default function MapPanel({
     gap && assignment?.kind === "act"
       ? assignedSequence(state, gap, assignment)
       : undefined
+  // With a plan in the gap, options are judged against the time it leaves free.
+  const free = gap && sequence ? remainingWindow(state, gap)?.gap : undefined
+  const optionGap = free ?? gap
+  const plannedIds = new Set(planned.map((e) => e.a.id))
   const selected =
     sequence?.evaluations.find((e) => e.a.id === selection.id && !e.a.done) ??
-    selectedEvaluation(state, gap, selection)
-  const activities = gap
-    ? availableActivities(state, gap.key, true)
-    : state.acts.filter((a) => !a.done)
+    planned.find((e) => e.a.id === selection.id && !e.a.done) ??
+    selectedEvaluation(state, optionGap, selection)
+  const activities = (
+    gap
+      ? availableActivities(state, gap.key)
+      : state.acts.filter((a) => !a.done)
+  ).filter((a) => !plannedIds.has(a.id))
+  const selectedPlanned = !!selected && plannedIds.has(selected.a.id)
   // Numbered options: everything that fits, ranked, filtered by category.
-  const ranked = gap ? rank(activities, gap, state.prefs) : { fits: [], no: [] }
+  const ranked =
+    optionGap && !(sequence && !free)
+      ? rank(activities, optionGap, state.prefs)
+      : { fits: [], no: [] }
   const options = ranked.fits
     .map((e) =>
       selected && e.a.id === selected.a.id ? selected : e,
@@ -104,6 +135,7 @@ export default function MapPanel({
         !a.locations.length),
   )
   const selectPlace = (location: string) => {
+    setPopupId(undefined)
     setPlace(location)
     const a =
       placeActivities.find((a) => a.locations.includes(location)) ??
@@ -115,6 +147,7 @@ export default function MapPanel({
     gap?.prev.location,
     gap?.next.location,
     ...options.map((e) => e.loc),
+    ...planned.map((e) => e.loc),
   ])
   const pins: MapPinSpec[] = [
     ...(gap
@@ -133,6 +166,14 @@ export default function MapPanel({
           },
         ]
       : []),
+    ...planned.map((e) => ({
+      id: `planned:${e.a.id}`,
+      place: e.loc,
+      kind: "planned" as const,
+      title: e.a.title,
+      selected: selected?.a.id === e.a.id,
+      label: `Planned: ${e.a.title} at ${e.loc}`,
+    })),
     ...options.map((e, index) => {
       const Icon = activityIcon(e.a)
       return {
@@ -140,6 +181,7 @@ export default function MapPanel({
         place: e.loc,
         kind: "option" as const,
         number: index + 1,
+        title: e.a.title,
         selected: selected?.a.id === e.a.id,
         icon: <Icon size={16} strokeWidth={1.9} aria-hidden="true" />,
         label: `Option ${index + 1}: ${e.a.title} at ${e.loc}, ${e.t1 + e.t2} min walking`,
@@ -157,21 +199,66 @@ export default function MapPanel({
     sequence?.walking ??
     (selected ? selected.t1 + selected.t2 : (gap?.travel ?? 0))
   const extra = sequence?.extraTravel ?? selected?.extraTravel ?? 0
+  const canPlan =
+    !assignment ||
+    (assignment.kind === "act" && !assignment.remainingChoice && !!free)
   const canAdd =
     selected &&
     selected.fit !== "none" &&
-    !assignment &&
+    canPlan &&
     activities.some((a) => a.id === selected.a.id) &&
     !!gap &&
     (gap.day > 0 || gap.end > state.now)
+  const add = () => {
+    if (!selected || !optionGap) return
+    actions.onAssign(optionGap, [selected.a.id], selection.location, !!free)
+  }
   const chooseOption = (e: Eval) => {
+    setPopupId(undefined)
     setPlace(e.loc)
     actions.onSelect(e.a.id, e.loc)
   }
+  const popup: MapPopup | undefined =
+    selected && popupId === selected.a.id && options.includes(selected)
+      ? {
+          pinId: `option:${selected.a.id}`,
+          label: `${selected.a.title} on the map`,
+          onClose: () => setPopupId(undefined),
+          content: (
+            <>
+              <div className="gw-pin-popup-heading">
+                <b>{selected.a.title}</b>
+                <Button
+                  size="icon"
+                  aria-label="Close map card"
+                  onClick={() => setPopupId(undefined)}
+                >
+                  <X size={15} />
+                </Button>
+              </div>
+              <div className="gw-pin-popup-row">
+                <FitBadge fit={selected.fit} />
+                {canPlan && (
+                  <Button
+                    variant="primary"
+                    size="small"
+                    disabled={!canAdd}
+                    onClick={add}
+                  >
+                    Add to gap
+                  </Button>
+                )}
+              </div>
+            </>
+          ),
+        }
+      : undefined
   return (
     <section
       ref={panel}
-      className={`map-panel ${full ? "map-panel-full" : ""}`}
+      className={`map-panel ${full ? "map-panel-full" : ""} ${
+        mapFailed ? "is-map-failed" : ""
+      }`}
       aria-label="Campus map and route"
     >
       {!full && (
@@ -205,6 +292,19 @@ export default function MapPanel({
             {label}
           </Button>
         ))}
+        {!mapFailed && (
+          <Button
+            size="small"
+            className={`map-filter map-label-toggle ${
+              showLabels ? "is-active" : ""
+            }`}
+            aria-pressed={showLabels}
+            onClick={() => onLabels(!showLabels)}
+          >
+            <Tag size={14} />
+            Show labels
+          </Button>
+        )}
       </div>
       <div className="map-canvas">
         <CampusMapGL
@@ -213,17 +313,23 @@ export default function MapPanel({
           legs={legs}
           pins={pins}
           padding={full ? 72 : 56}
+          onStatusChange={setMapStatus}
+          labels={showLabels ? "all" : "none"}
+          popup={popup}
           onPin={(pin) => {
-            if (pin.kind === "option") {
+            if (pin.kind === "planned") {
+              const e = planned.find((p) => `planned:${p.a.id}` === pin.id)
+              if (e) chooseOption(e)
+            } else if (pin.kind === "option") {
               const e = options.find((o) => `option:${o.a.id}` === pin.id)
               if (e) {
                 chooseOption(e)
-                reveal(".map-selected-activity")
+                setPopupId(e.a.id)
               }
             } else if (pin.kind === "place") selectPlace(pin.place)
           }}
         />
-        <div className="map-legend" aria-hidden="true">
+        {!mapFailed && (<div className="map-legend" aria-hidden="true">
           <span>
             <i className="gw-pin gw-pin--start gw-pin--legend">
               <LocateFixed size={10} />
@@ -248,8 +354,20 @@ export default function MapPanel({
             <i className="map-legend-line is-detour" />
             Detour
           </span>
-        </div>
+        </div>)}
       </div>
+      {mapFailed && gap && (
+        <RouteText
+          gap={gap}
+          evaluations={routeEvaluations}
+          startTitle={
+            state.cs.find((c) => c.id === gap.prev.id)?.location ===
+            gap.prev.location
+              ? gap.prev.title
+              : undefined
+          }
+        />
+      )}
       {gap && (
         <div className="map-route-strip" aria-live="polite">
           <span>
@@ -258,14 +376,51 @@ export default function MapPanel({
           </span>
           <span>{gap.travel} min direct</span>
           <span>
-            <b>+{extra} min</b> detour
+            {routeEvaluations.length && extra <= 1 ? (
+              <b>On your way</b>
+            ) : (
+              <>
+                <b>+{extra} min</b> detour
+              </>
+            )}
           </span>
+        </div>
+      )}
+      {planned.length > 0 && (
+        <div className="map-option-list map-planned-list" aria-label="Planned in this gap">
+          <div className="section-heading">
+            <h2>Planned in this gap</h2>
+          </div>
+          <ul>
+            {planned.map((e) => (
+              <li key={e.a.id}>
+                <Button
+                  className={`map-planned ${
+                    selected?.a.id === e.a.id ? "is-selected" : ""
+                  }`}
+                  aria-pressed={selected?.a.id === e.a.id}
+                  onClick={() => chooseOption(e)}
+                >
+                  <span className="gw-pin gw-pin--planned gw-pin--inline">
+                    <Check size={14} />
+                  </span>
+                  <span className="map-option-text">
+                    <b>{e.a.title}</b>
+                    <small>{e.loc}</small>
+                  </span>
+                  <span className="planned-label">
+                    {e.a.done ? "Completed" : "Planned"}
+                  </span>
+                </Button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {gap && (
         <div className="map-option-list" aria-label="Options on the map">
           <div className="section-heading">
-            <h3>Options that fit</h3>
+            <h2>Options that fit</h2>
             <span className="muted small">
               {options.length} {options.length === 1 ? "activity" : "activities"}
             </span>
@@ -288,9 +443,7 @@ export default function MapPanel({
                       <b>{e.a.title}</b>
                       <small>
                         {e.loc} · {e.t1 + e.t2} min walk ·{" "}
-                        {e.extraTravel <= 1
-                          ? "on your way"
-                          : `+${e.extraTravel} min detour`}
+                        {detourLabel(e.extraTravel)}
                       </small>
                     </span>
                     <FitBadge fit={e.fit} />
@@ -341,7 +494,11 @@ export default function MapPanel({
         <div className="map-selected-activity" aria-live="polite">
           <div className="section-heading">
             <h3>{selected.a.title}</h3>
-            <FitBadge fit={selected.fit} />
+            {selectedPlanned ? (
+              <span className="planned-label">Planned</span>
+            ) : (
+              <FitBadge fit={selected.fit} />
+            )}
           </div>
           <p>
             {selected.a.duration} min · {selected.loc}{" "}
@@ -357,7 +514,9 @@ export default function MapPanel({
               selected.fit === "none" ? "warning-text small" : "muted small"
             }
           >
-            {selected.reason}
+            {selectedPlanned && selected.fit !== "none"
+              ? "Already planned in this gap."
+              : selected.reason}
           </p>
           <p className="small route-segments">
             {selected.t1} min to activity <span>→</span> {selected.t2} min to{" "}
@@ -368,19 +527,22 @@ export default function MapPanel({
               variant="secondary"
               size="small"
               onClick={() =>
-                actions.onDetails(selected.a.id, gap, selection.location)
+                actions.onDetails(
+                  selected.a.id,
+                  selectedPlanned ? gap : optionGap,
+                  selection.location,
+                  !!free && !selectedPlanned,
+                )
               }
             >
               View details
             </Button>
-            {!assignment && (
+            {canPlan && !selectedPlanned && (
               <Button
                 variant="primary"
                 size="small"
                 disabled={!canAdd}
-                onClick={() =>
-                  actions.onAssign(gap, [selected.a.id], selection.location)
-                }
+                onClick={add}
               >
                 Add to gap
               </Button>
@@ -447,8 +609,9 @@ export default function MapPanel({
       )}
       {!selected && !browsing && !activePlace && (
         <p className="map-select-hint">
-          Select a numbered option or a building pin to see what’s available
-          there.
+          {mapFailed
+            ? "Choose a numbered option below."
+            : "Select a numbered option or a building pin to see what’s available there."}
         </p>
       )}
       {!gap && (

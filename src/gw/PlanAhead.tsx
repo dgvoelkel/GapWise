@@ -7,6 +7,7 @@ import GapWorkspace, { type GapActions } from "./GapWorkspace"
 import DayCalendar from "./DayCalendar"
 import { type GapFocus } from "./CalendarGap"
 import PlanGapDetails from "./PlanGapDetails"
+import { COMMITMENT_HINT } from "./copy"
 import { Button } from "./ui"
 
 type Portion = {
@@ -49,7 +50,7 @@ export default function PlanAhead({
           <h1>Plan</h1>
           <p>Your whole day, with room to choose what goes between.</p>
         </div>
-        <Button variant="primary" onClick={onAdd}>
+        <Button variant="primary" title={COMMITMENT_HINT} onClick={onAdd}>
           <Plus size={16} />
           Add commitment
         </Button>
@@ -134,7 +135,11 @@ export default function PlanAhead({
                 />
               ) : (
                 <>
-                  <TimeSummary g={gap} compact />
+                  <TimeSummary
+                    g={gap}
+                    now={gap.start > gap.prev.end ? state.now : undefined}
+                    compact
+                  />
                   <GapWorkspace
                     key={gap.key}
                     state={state}

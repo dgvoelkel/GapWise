@@ -37,7 +37,7 @@ const FIGURES = [
     prepare: async (page) => {
       // Raise the Finance buffer to 10 first so lunch is Tight (4.2), then reopen the sheet.
       await page.goto(`${base}/?persona=stella&t=11:00&tab=plan`)
-      await page.getByRole("button", { name: "Edit FINE 3010 · Financial Management", exact: true }).click()
+      await page.getByRole("button", { name: /^Edit FINE 3010/ }).first().click()
       await page.getByRole("dialog").getByLabel("Arrival buffer").selectOption("10")
       await page.getByRole("dialog").getByRole("button", { name: "Save changes" }).click()
       await nav(page, "Right Now").click()
@@ -54,10 +54,10 @@ const FIGURES = [
     url: "/?persona=chloe&t=12:00&tab=plan&day=0",
     shows: "Change banner and recalculated gap",
     action: async (page) => {
-      await page.getByRole("button", { name: "Edit CMPS 6240 · Intro to Machine Learning", exact: true }).click()
-      await page.getByRole("dialog").getByRole("button", { name: "Cancel commitment", exact: true }).click()
-      await nav(page, "Right Now").click()
-      await settle(page)
+      await page.getByRole("button", { name: /^Edit CMPS 6240/ }).first().click()
+      await page.getByRole("dialog").getByRole("button", { name: "Cancel this commitment", exact: true }).click()
+      // The message clears on a tab change, so stay on Plan to show it beside the new gap.
+      await settle(page, 1500)
     },
   },
   {

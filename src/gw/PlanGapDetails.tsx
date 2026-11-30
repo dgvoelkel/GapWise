@@ -1,8 +1,10 @@
 import { ArrowRight, Footprints, Leaf, Minus, RotateCcw } from "lucide-react"
 import { type Gap, fmt } from "./logic"
 import { type State } from "./state"
+import { gapLength } from "./copy"
 import {
   departureOf,
+  gapFigures,
   gapTimeline,
   remainingState,
   remainingWindow,
@@ -30,6 +32,7 @@ export default function PlanGapDetails({
 }) {
   const assignment = state.assign[gap.key]
   const timeline = gapTimeline(state, gap)
+  const figures = gapFigures(state, gap)
   const window = remainingWindow(
     state,
     gap,
@@ -50,7 +53,7 @@ export default function PlanGapDetails({
     <div className="plan-assigned-gap">
       <section className="plan-time-balance" aria-label="Gap time breakdown">
         <div className="section-kicker">
-          {timeline.gap.total} min between commitments
+          {gapLength(figures.left, figures.total, state.now)}
         </div>
         <h2>
           <strong>{timeline.available}</strong> min still available
@@ -62,7 +65,11 @@ export default function PlanGapDetails({
           reserved
         </div>
         {sequence.extraTravel > 0 && (
-          <small>Walking includes a +{sequence.extraTravel} min detour.</small>
+          <small>
+            {sequence.extraTravel <= 1
+              ? `On your way: ${sequence.extraTravel} min more than walking directly.`
+              : `Walking includes a +${sequence.extraTravel} min detour.`}
+          </small>
         )}
         {timeline.waiting > 0 && (
           <p>{timeline.waiting} min opening wait reserved</p>
@@ -162,8 +169,8 @@ export default function PlanGapDetails({
         >
           <div className="section-heading">
             <h3>
-              {timeline.available} min{" "}
-              {choice === "open" ? "kept open" : "still available"}
+              {timeline.available} min still available
+              {choice === "open" && " · kept open"}
             </h3>
             {choice === "open" && <Leaf size={17} />}
           </div>
@@ -202,7 +209,7 @@ export default function PlanGapDetails({
                     {timeline.windows.map((w) => (
                       <option key={w.gap.start} value={w.gap.start}>
                         {fmt(w.start)}–{fmt(w.end)} · {w.gap.usable} min
-                        available
+                        still available
                       </option>
                     ))}
                   </select>
@@ -210,7 +217,7 @@ export default function PlanGapDetails({
               )}
               <p className="small muted">
                 {fmt(window.start)}–{fmt(window.end)} · {window.gap.usable} min
-                available. Walking to {window.gap.next.title} and its arrival
+                still available. Walking to {window.gap.next.title} and its arrival
                 buffer stay reserved.
               </p>
               <GapWorkspace
