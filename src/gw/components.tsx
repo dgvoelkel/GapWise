@@ -22,6 +22,7 @@ import {
   placeLabel,
   priorityLabel,
 } from "./logic"
+import { detourLabel, gapLength } from "./copy"
 import { activityIcon } from "./map/filters"
 import { type GapPartKind, type GapTimeline } from "./plan-time"
 import CampusMapGL, {
@@ -163,6 +164,9 @@ export function TimeSummary({
         0,
       ) ?? 0
   const usable = timeline?.available ?? g.usable
+  // With a plan in the gap, what's left after it is "still available".
+  const term = timeline ? "still available" : "usable"
+  const total = g.next.start - g.prev.end
   const walking = timeline ? minutes("walking") : g.travel
   const buffer = timeline ? minutes("buffer") : g.buffer
   const planned = minutes("activity")
@@ -176,18 +180,21 @@ export function TimeSummary({
         <div className="section-kicker">
           {g.day === 0 && now != null && now >= g.start && now < g.end
             ? "Your current gap"
-            : "Available between commitments"}
+            : "Time between commitments"}
         </div>
         <h2>
-          <strong>{usable}</strong> usable minutes
+          <strong>{usable}</strong>{" "}
+          {timeline ? "minutes still available" : "usable minutes"}
         </h2>
         <div className="time-equation">
-          <span>{g.total} min gap</span>
+          <span>{gapLength(g.total, total, now)}</span>
           {planned > 0 && <span>− {planned} min planned (incl. setup)</span>}
           <span>− {walking} min walking</span>
           {waiting > 0 && <span>− {waiting} min opening wait</span>}
           <span>− {buffer} min buffer</span>
-          <b>= {usable} min usable</b>
+          <b>
+            = {usable} min {term}
+          </b>
         </div>
         {timeline?.sequence?.fit === "none" ? (
           <p className="warning-text">
@@ -247,6 +254,7 @@ export function RoutePreview({
             place: e.loc,
             kind: "option" as const,
             number: 1,
+            title: e.a.title,
             selected: true,
             label: `${e.a.title} at ${e.loc}`,
           },
@@ -326,7 +334,13 @@ export function RouteSummary({ g, e }: RouteSummaryProps) {
             <b>{g.travel} min</b> direct
           </span>
           <span>
-            <b>+{e.extraTravel} min</b> detour
+            {e.extraTravel <= 1 ? (
+              <b>On your way</b>
+            ) : (
+              <>
+                <b>+{e.extraTravel} min</b> detour
+              </>
+            )}
           </span>
         </div>
       )}
@@ -399,9 +413,7 @@ export function RecommendationCard({
       <p className="detour-label">
         <Footprints size={14} />
         {e.t1 + e.t2} min walking ·{" "}
-        {e.extraTravel <= 1
-          ? "Little or no extra detour"
-          : `+${e.extraTravel} min detour`}
+        {detourLabel(e.extraTravel)}
       </p>
       {e.outsidePreferred && (
         <p className="muted small">Outside your preferred time window.</p>

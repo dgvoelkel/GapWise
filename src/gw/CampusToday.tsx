@@ -68,8 +68,7 @@ export default function CampusToday({
               heading={upcoming ? "For your next gap" : "What fits right now"}
             />
           </section>
-          {state.prefs.style === "ahead" && (
-            <section className="plan-next-card">
+          <section className="plan-next-card">
               <CalendarDays size={21} />
               <div>
                 <h3>Look a little further ahead</h3>
@@ -80,7 +79,6 @@ export default function CampusToday({
                 <ArrowRight size={14} />
               </Button>
             </section>
-          )}
         </>
       ) : (
         <div className="now-empty">

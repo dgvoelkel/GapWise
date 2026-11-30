@@ -44,7 +44,7 @@ export default function CalendarGap({
     return part.kind === "activity"
       ? `${part.label}, ${part.planned} min planned`
       : part.kind === "available"
-        ? `${minutes} min ${keptOpen ? "kept open" : "still available"}`
+        ? `${minutes} min still available${keptOpen ? ", kept open" : ""}`
         : `${minutes} min ${part.label.toLowerCase()}`
   }
   const pick = (part?: GapPart) => {
@@ -78,8 +78,8 @@ export default function CalendarGap({
         height: Math.max(44, height),
       }}
       aria-pressed={selected}
-      aria-label={`Select ${fmt(raw.start)} gap, ${timeline.available} minutes ${
-        keptOpen ? "kept open" : "still available"
+      aria-label={`Select ${fmt(raw.start)} gap, ${timeline.available} minutes still available${
+        keptOpen ? ", kept open" : ""
       }. ${activities
         .map((e) => `${e.a.title}, ${e.a.duration + e.setup} min planned`)
         .join(
@@ -146,7 +146,7 @@ export default function CalendarGap({
                 <span className="calendar-segment-label">
                   {part.kind === "activity" ? (
                     <>
-                      <strong>{part.label}</strong>
+                      <strong title={part.label}>{part.label}</strong>
                       <small>
                         {part.planned} min planned
                         {part.evaluation?.a.done ? " · Done" : ""}
@@ -156,7 +156,7 @@ export default function CalendarGap({
                     <>
                       <strong>{minutes} min</strong>
                       <small>
-                        {keptOpen ? "kept open" : "still available"}
+                        still available{keptOpen && " · kept open"}
                       </small>
                     </>
                   )}
@@ -184,8 +184,8 @@ export default function CalendarGap({
               className="calendar-dense-activity"
               data-activity-id={e.a.id}
             >
-              <strong>{e.a.title}</strong>
-              <small>{e.a.duration + e.setup} min planned</small>
+              <strong title={e.a.title}>{e.a.title}</strong>
+              <small>{e.a.duration + e.setup} min</small>
             </span>
           ))}
           {activities.length > 2 && (
@@ -193,13 +193,13 @@ export default function CalendarGap({
           )}
           <span className="calendar-dense-available">
             <strong>{timeline.available} min</strong>
-            <small>{keptOpen ? "kept open" : "still available"}</small>
+            <small>still available{keptOpen && " · kept open"}</small>
           </span>
           {needsReview && <small className="warning-text">Needs review</small>}
         </span>
       )}
       <span className="sr-only">
-        {timeline.available} min {keptOpen ? "kept open" : "still available"}.
+        {timeline.available} min still available{keptOpen && ", kept open"}.
         {timeline.planned} min planned. {timeline.walking} min walking.
         {timeline.buffer} min arrival buffer.
       </span>

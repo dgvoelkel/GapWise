@@ -1,6 +1,5 @@
 import {
   Accessibility,
-  CalendarDays,
   Clock3,
   Footprints,
   Leaf,
@@ -10,8 +9,9 @@ import {
 } from "lucide-react"
 import { type Gap, type Prefs, fmt } from "./logic"
 import { type State } from "./state"
+import { gapFigures } from "./plan-time"
 import { PERSONAS } from "./personas"
-import { BufferSelector, Field, toMin, toStr } from "./Forms"
+import { BufferSelector, Field, PaceExample, toMin, toStr } from "./Forms"
 import { Button } from "./ui"
 
 export default function Settings({
@@ -32,6 +32,7 @@ export default function Settings({
   onSwitch: () => void
 }) {
   const p = state.prefs
+  const figures = gap && gapFigures(state, gap)
   const persona = state.persona ? PERSONAS[state.persona] : undefined
   return (
     <main className="workspace-page settings-page">
@@ -56,10 +57,17 @@ export default function Settings({
             value={p.buffer}
             onChange={(buffer) => onPrefs({ ...p, buffer })}
           />
-          {gap && (
+          {gap && figures && (
             <div className="settings-preview">
-              Your {fmt(gap.start)} gap: <b>{gap.usable} min usable</b> after{" "}
+              Your {fmt(gap.start)} gap: <b>{figures.usable} min usable</b> after{" "}
               {gap.travel} min walking and {gap.buffer} min buffer.
+              {figures.hasPlan && (
+                <>
+                  {" "}
+                  <b>{figures.stillAvailable} min still available</b> after your
+                  planned activities and their walk.
+                </>
+              )}
             </div>
           )}
         </section>
@@ -81,6 +89,7 @@ export default function Settings({
               </Button>
             ))}
           </div>
+          <PaceExample gap={gap} prefs={p} />
           <span className="small muted">
             All walking times are approximate.
           </span>
@@ -115,32 +124,6 @@ export default function Settings({
               <small>Rank shorter complete routes above extra detours.</small>
             </span>
           </label>
-        </section>
-        <section className="settings-section">
-          <h2>
-            <CalendarDays size={19} />
-            Planning style
-          </h2>
-          <div className="segmented">
-            {([
-              ["ahead", "Plan ahead"],
-              ["moment", "Decide in the moment"],
-            ] as const).map(([style, label]) => (
-              <Button
-                key={style}
-                aria-pressed={p.style === style}
-                className={p.style === style ? "is-active" : ""}
-                onClick={() => onPrefs({ ...p, style })}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-          <p>
-            {p.style === "ahead"
-              ? "Show upcoming planning shortcuts on Right Now."
-              : "Keep Right Now focused on the gap in front of you."}
-          </p>
         </section>
         <section className="settings-section">
           <h2>

@@ -2,7 +2,9 @@ import { test, expect, type Page } from "@playwright/test"
 import {
   assertClean,
   card,
+  commitment,
   dialog,
+  nav,
   notice,
   open,
   readState,
@@ -59,6 +61,59 @@ test("the day grid draws commitments and gaps to scale, with rooms and sources o
     "Outlook",
   )
   await expect(page.locator(".calendar-gap")).toHaveCount(4)
+  // Source chips sit clear of the title, and "Now" clear of the hour labels.
+  const overlaps = await page.evaluate(() => {
+    const hits = (a: Element, b: Element) => {
+      const p = a.getBoundingClientRect(),
+        q = b.getBoundingClientRect()
+      return p.width > 0 && q.width > 0 && p.left < q.right - 0.5 && p.right > q.left + 0.5 && p.top < q.bottom - 0.5 && p.bottom > q.top + 0.5
+    }
+    const found: string[] = []
+    for (const event of document.querySelectorAll(".calendar-event")) {
+      const chip = event.querySelector(".source-chip")
+      const title = event.querySelector("strong")!
+      if (chip && hits(chip, title)) found.push(`chip over ${title.textContent}`)
+      const box = event.getBoundingClientRect()
+      if (chip && chip.getBoundingClientRect().width && chip.getBoundingClientRect().right > box.right - 2) found.push(`chip past ${title.textContent}`)
+    }
+    const now = document.querySelector(".calendar-now-line > span")!
+    for (const time of document.querySelectorAll(".day-grid-hour time"))
+      if (getComputedStyle(time).visibility === "visible" && hits(now, time)) found.push(`Now over ${time.textContent}`)
+    return found
+  })
+  expect(overlaps).toEqual([])
+  await expect(page.locator(".calendar-now-line")).toContainText("Now")
+})
+
+for (const persona of ["stella", "ryan"])
+  test(`source chips stay inside ${persona}'s blocks`, async ({ page }) => {
+    await open(page, `persona=${persona}&t=11:00&tab=plan&day=0`)
+    const past = await page.locator(".calendar-event").evaluateAll((els) =>
+      els
+        .filter((el) => {
+          const chip = el.querySelector(".source-chip")?.getBoundingClientRect()
+          return chip && chip.width > 0 && chip.right > el.getBoundingClientRect().right - 2
+        })
+        .map((el) => el.textContent),
+    )
+    expect(past).toEqual([])
+  })
+
+test("a dense gap still shows each planned title on one line", async ({ page }) => {
+  await open(page, "persona=stella&t=11:00")
+  await card(page, "Print assignment").getByRole("button", { name: "Add to gap" }).click()
+  await page
+    .locator(".plan-remaining-time")
+    .getByRole("article", { name: "Coffee", exact: true })
+    .getByRole("button", { name: "Add to gap" })
+    .click()
+  await nav(page, "Plan").click()
+  const titles = page.locator(".calendar-dense-activity strong")
+  await expect(titles).toHaveText(["Print assignment", "Coffee"])
+  for (const title of await titles.all()) {
+    expect((await title.boundingBox())!.height).toBeGreaterThan(9)
+    expect(await title.getAttribute("title")).toBe(await title.textContent())
+  }
 })
 
 test("a planned activity partitions the gap into activity, available, walking, and buffer bands that add up", async ({
@@ -95,7 +150,7 @@ test("removing the activity restores the whole gap and Undo brings the plan back
   await scheduleStudy(page)
   await page.getByRole("button", { name: "Remove Study for midterm from this gap" }).click()
   await expect(plannedGap(page)).toHaveCount(0)
-  await expect(page.getByRole("button", { name: /^Select 12:00 PM gap, \d+ usable minutes, Free gap/ })).toBeVisible()
+  await expect(page.getByRole("button", { name: /^Select 12:00 PM gap: Free gap \d+ min usable/ })).toBeVisible()
   await undo(page)
   await expect(plannedGap(page)).toHaveAttribute("data-planned", "65")
 })
@@ -114,7 +169,7 @@ test("remaining time can be kept open independently of the planned activity", as
 
 test("a delayed commitment keeps the plan visible for review and explains when no other gap fits", async ({ page }) => {
   await scheduleStudy(page)
-  await page.getByRole("button", { name: "Edit Shuttle departs", exact: true }).first().click()
+  await commitment(page, "Shuttle departs").first().click()
   await dialog(page).getByLabel("Start time", { exact: true }).fill("13:00")
   await dialog(page).getByLabel("End time", { exact: true }).fill("13:05")
   await dialog(page).getByRole("button", { name: "Save changes" }).click()

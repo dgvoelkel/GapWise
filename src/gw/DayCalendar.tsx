@@ -9,6 +9,7 @@ import {
   placeLabel,
 } from "./logic"
 import { type State } from "./state"
+import { COMMITMENT_HINT, gapLength } from "./copy"
 import { EmptyState } from "./components"
 import { Button } from "./ui"
 import CalendarGap, { type GapFocus } from "./CalendarGap"
@@ -88,7 +89,12 @@ export default function DayCalendar({
       >
         {hours.map((hour) => (
           <div
-            className="day-grid-hour"
+            className={`day-grid-hour ${
+              // The "Now" label takes the place of an hour label it would cover.
+              showNow && Math.abs(offset(hour) - offset(state.now)) < 14
+                ? "is-behind-now"
+                : ""
+            }`}
             key={hour}
             style={{ top: offset(hour) }}
           >
@@ -112,27 +118,29 @@ export default function DayCalendar({
                   offset(c.end) - offset(c.start) - 3,
                 ),
               }}
-              aria-label={`Edit ${c.title}`}
+              aria-label={`Edit ${c.title} ${fmt(c.start)}–${fmt(c.end)} ${
+                c.source ? `${c.source} ` : ""
+              }${placeLabel(c)}`}
               title={`${c.title} · ${fmt(c.start)}–${fmt(c.end)} · ${placeLabel(c)}${c.source ? ` · ${c.source}` : ""}`}
               data-start={c.start}
               data-end={c.end}
               onClick={() => onCommitment(c.id)}
             >
               <span>
-                <strong>{c.title}</strong>
-                <small className="calendar-event-time">
-                  {fmt(c.start)}–{fmt(c.end)}
-                </small>
+                <strong>{c.title}</strong>{" "}
+                <span className="calendar-event-meta">
+                  <small className="calendar-event-time">
+                    {fmt(c.start)}–{fmt(c.end)}
+                  </small>{" "}
+                  {c.source && (
+                    <small className="source-chip">{c.source}</small>
+                  )}
+                </span>{" "}
                 <small className="calendar-event-location">
                   <MapPin size={11} />
                   {placeLabel(c)}
                 </small>
               </span>
-              {c.source && (
-                <small className="source-chip" aria-label={`From ${c.source}`}>
-                  {c.source}
-                </small>
-              )}
             </Button>
           ))}
         </div>
@@ -174,7 +182,7 @@ export default function DayCalendar({
                   height: Math.max(44, offset(raw.end) - offset(raw.start) - 3),
                 }}
                 aria-pressed={gap?.key === g.key}
-                aria-label={`Select ${fmt(raw.start)} gap, ${g.usable} usable minutes, ${title}`}
+                aria-label={`Select ${fmt(raw.start)} gap: ${title} ${g.usable} min usable ${fmt(raw.start)}–${fmt(raw.end)} ${gapLength(g.total, raw.total)} ${g.travel} min walk + ${g.buffer} min buffer`}
                 title={`${title} · ${fmt(raw.start)}–${fmt(raw.end)} · ${
                   g.usable
                 } min usable · ${g.travel} min walk + ${g.buffer} min buffer`}
@@ -191,15 +199,15 @@ export default function DayCalendar({
                 >
                   <Icon size={13} />
                   <strong>{title}</strong>
-                </span>
+                </span>{" "}
                 <span className="calendar-gap-content">
-                  <b>{g.usable} min usable</b>
+                  <b>{g.usable} min usable</b>{" "}
                   <small>
                     {fmt(raw.start)}–{fmt(raw.end)}
-                  </small>
+                  </small>{" "}
                   <small className="calendar-gap-calculation">
-                    {raw.total} min gap
-                    {g.start > raw.start && ` · ${g.total} min left`}
+                    {gapLength(g.total, raw.total)}
+                    {" "}
                     <br />
                     {g.travel} min walk + {g.buffer} min buffer
                   </small>
@@ -251,7 +259,7 @@ export default function DayCalendar({
               key={c.id}
               className="canceled-commitment"
               onClick={() => onCommitment(c.id)}
-              aria-label={`Edit ${c.title}`}
+              aria-label={`Edit ${c.title} ${fmt(c.start)}`}
             >
               <span>{c.title}</span>
               <small>{fmt(c.start)}</small>
@@ -259,7 +267,12 @@ export default function DayCalendar({
           ))}
         </div>
       )}
-      <Button variant="secondary" className="full-width" onClick={onAdd}>
+      <Button
+        variant="secondary"
+        className="full-width"
+        title={COMMITMENT_HINT}
+        onClick={onAdd}
+      >
         Add commitment
       </Button>
     </section>

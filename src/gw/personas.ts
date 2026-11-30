@@ -13,6 +13,7 @@ import {
  * Class rows mirror docs/tulane-sections.csv (course, title, days, times,
  * building, room). Day 0 = Wednesday, matching DATE_LABELS in logic.ts.
  */
+export type Tab = "today" | "plan" | "map" | "acts" | "settings"
 export type PersonaId = "stella" | "ryan" | "chloe"
 export type Persona = {
   id: PersonaId
@@ -24,7 +25,8 @@ export type Persona = {
   prefs: Partial<Prefs>
   commitments: Commitment[]
   activities: Activity[]
-  tasks: string[]
+  /** Things to try, by the tab where they happen; the first listed is the first task. */
+  tasks: Partial<Record<Tab, string[]>>
 }
 
 const T = (h: number, m = 0) => h * 60 + m
@@ -271,11 +273,16 @@ export const PERSONAS: Record<PersonaId, Persona> = {
         energy: "low",
       }),
     ],
-    tasks: [
-      "See what fits before Finance",
-      "Raise your buffer for Finance to 10 min",
-      "Check why lunch is Tight",
-    ],
+    tasks: {
+      today: [
+        "See what fits before Finance",
+        "After raising the Finance buffer in Plan, check why lunch is Tight",
+      ],
+      plan: ["Raise your buffer for Finance to 10 min"],
+      map: ["Find an option that’s on your way to Finance"],
+      acts: ["Open the workout’s Details & gaps to see when it fits"],
+      settings: ["Change your walking pace and watch the example update"],
+    },
   },
   ryan: {
     id: "ryan",
@@ -383,10 +390,13 @@ export const PERSONAS: Record<PersonaId, Persona> = {
         energy: "low",
       }),
     ],
-    tasks: [
-      "Open Right Now between Discrete Math and Intro to AI",
-      "Cancel the 1:00 advisor meeting and keep the merged gap open",
-    ],
+    tasks: {
+      today: ["Open Right Now between Discrete Math and Intro to AI"],
+      plan: ["Cancel the 1:00 advisor meeting and keep the merged gap open"],
+      map: ["See your walk to Dinwiddie Hall"],
+      acts: ["Add a 3-minute errand, then see if it fits on Right Now"],
+      settings: ["Raise your arrival buffer and watch the preview"],
+    },
   },
   chloe: {
     id: "chloe",
@@ -601,14 +611,20 @@ export const PERSONAS: Record<PersonaId, Persona> = {
         energy: "low",
       }),
     ],
-    tasks: [
-      "Your 1:00 CMPS 6240 class was canceled. Find what now fits",
-      "Keep the new gap open",
-      "Plan Thursday, or don't",
-    ],
+    tasks: {
+      plan: [
+        "Your 1:00 CMPS 6240 class was canceled. Find what now fits",
+        "Plan Thursday, or don't",
+      ],
+      today: ["After canceling CMPS 6240 in Plan, keep the new gap open"],
+      map: ["Tap a building pin to see what you could do there"],
+      acts: ["Open the data science talk to find the one gap it fits"],
+      settings: ["Raise your default buffer and watch the preview"],
+    },
   },
 }
 
+export const firstTask = (p: Persona) => Object.values(p.tasks).flat()[0]
 export const PERSONA_IDS = Object.keys(PERSONAS) as PersonaId[]
 export const isPersonaId = (value: unknown): value is PersonaId =>
   typeof value === "string" && value in PERSONAS

@@ -1,5 +1,5 @@
 import { ArrowRight, Lightbulb } from "lucide-react"
-import { type PersonaId, PERSONAS, PERSONA_IDS } from "./personas"
+import { type PersonaId, PERSONAS, PERSONA_IDS, firstTask } from "./personas"
 import { fmt } from "./logic"
 import { Sheet } from "./components"
 import { Button } from "./ui"
@@ -38,12 +38,10 @@ function PersonaCards({ onChoose, onEmpty, current }: Props) {
               <div className="persona-tasks">
                 <span className="section-kicker">
                   <Lightbulb size={13} />
-                  Things to try
+                  Try this first
                 </span>
                 <ul>
-                  {persona.tasks.map((task) => (
-                    <li key={task}>{task}</li>
-                  ))}
+                  <li>{firstTask(persona)}</li>
                 </ul>
               </div>
               <Button

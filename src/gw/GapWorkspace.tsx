@@ -6,6 +6,7 @@ import {
   Leaf,
   ListFilter,
   MapPin,
+  Minus,
   RotateCcw,
 } from "lucide-react"
 import {
@@ -25,7 +26,13 @@ import {
   assignmentIds,
   availableActivities,
 } from "./state"
-import { EmptyState, FitBadge, RecommendationCard } from "./components"
+import {
+  CompletedLabel,
+  EmptyState,
+  FitBadge,
+  RecommendationCard,
+} from "./components"
+import { detourLabel } from "./copy"
 import { Button } from "./ui"
 import NowMapStrip from "./NowMapStrip"
 import { departureOf, remainingState, remainingWindow } from "./plan-time"
@@ -68,8 +75,8 @@ const FILTERS = [
   ["short", "Short tasks"],
   ["priority", "High priority"],
   ["energy", "Low energy"],
-  ["nearby", "Nearby"],
-  ["detour", "No extra detour"],
+  ["nearby", "≤ 5 min away"],
+  ["detour", "On your way"],
 ] as const
 
 export function AssignmentCard({
@@ -78,18 +85,22 @@ export function AssignmentCard({
   assignment,
   actions,
   availableMinutes,
+  perActivity = false,
 }: {
   state: State
   gap: Gap
   assignment: Assignment
   actions: GapActions
   availableMinutes?: number
+  /** List each planned activity with its own controls (Plan has its own list). */
+  perActivity?: boolean
 }) {
   const ids = assignmentIds(assignment)
   const sequence = assignedSequence(state, gap, assignment)
   const completed =
     ids.length > 0 &&
     ids.every((id) => state.acts.find((a) => a.id === id)?.done)
+  const each = perActivity && assignment.kind === "act" && ids.length > 1
   return (
     <section
       className={`assignment-card ${
@@ -154,10 +165,45 @@ export function AssignmentCard({
             : sequence.reason}
         </p>
       )}
+      {each && (
+        <ul className="assignment-activities" aria-label="Planned activities">
+          {ids.map((id) => {
+            const a = state.acts.find((a) => a.id === id)
+            const title = a?.title ?? "Activity"
+            return (
+              <li key={id}>
+                <span>
+                  {title}
+                  {a?.done && <CompletedLabel />}
+                </span>
+                {!a?.done && (
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    aria-label={`Done: ${title}`}
+                    onClick={() => actions.onDone([id])}
+                  >
+                    <Check size={14} />
+                    Done
+                  </Button>
+                )}
+                <Button
+                  size="small"
+                  aria-label={`Remove ${title} from this gap`}
+                  onClick={() => actions.onRemove(gap, id)}
+                >
+                  <Minus size={14} />
+                  Remove
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       <div className="button-row">
         {assignment.kind === "act" && !completed && (
           <Button
-            variant="primary"
+            variant={each ? "secondary" : "primary"}
             size="small"
             onClick={() => actions.onDone(ids)}
           >
@@ -240,6 +286,9 @@ export default function GapWorkspace({
     gap,
     state.prefs,
   )
+  const keepOpenLabel = remaining
+    ? "Keep remaining time open"
+    : "Keep this gap open"
   const rest = available.find((a) => a.isRest)
   if (assignment) {
     const sequence = assignedSequence(state, gap, assignment)
@@ -265,6 +314,7 @@ export default function GapWorkspace({
           gap={gap}
           assignment={assignment}
           actions={actions}
+          perActivity={withMap}
         />
         {withMap && <RemainingTime state={state} gap={gap} actions={actions} />}
       </div>
@@ -290,9 +340,21 @@ export default function GapWorkspace({
       )}
       <div className="section-heading">
         <h2>{heading}</h2>
-        <span className="muted small">
-          {fits.length} {fits.length === 1 ? "activity fits" : "activities fit"}
-        </span>
+        <div className="suggestion-tools">
+          <span className="muted small">
+            {fits.length}{" "}
+            {fits.length === 1 ? "activity fits" : "activities fit"}
+          </span>
+          <Button
+            className="keep-open-compact"
+            variant="secondary"
+            size="small"
+            onClick={() => actions.onChoice(gap, "open")}
+          >
+            <Leaf size={14} />
+            {keepOpenLabel}
+          </Button>
+        </div>
       </div>
       <div className="filter-row" aria-label="Recommendation filters">
         <ListFilter size={15} />
@@ -364,8 +426,10 @@ export default function GapWorkspace({
             <p>
               {filters.length
                 ? "Try fewer filters, or leave this time open."
-                : `Nothing on your list fits in ${gap.usable} usable ${
-                    gap.usable === 1 ? "minute" : "minutes"
+                : `Nothing on your list fits in ${
+                    remaining
+                      ? `the ${gap.usable} min still available`
+                      : `${gap.usable} usable ${gap.usable === 1 ? "minute" : "minutes"}`
                   }. You don’t have to fill every gap.`}
             </p>
             {filters.length > 0 && (
@@ -398,7 +462,7 @@ export default function GapWorkspace({
             variant="secondary"
             onClick={() => actions.onChoice(gap, "open")}
           >
-            {remaining ? "Keep remaining time open" : "Keep this gap open"}
+            {keepOpenLabel}
           </Button>
           <Button size="small" onClick={() => actions.onChoice(gap, "skip")}>
             {remaining ? "Decide about this time later" : "Skip for now"}
@@ -425,8 +489,8 @@ export default function GapWorkspace({
                   </h3>
                   <p>
                     {c.a.a.duration + c.b.a.duration} min activities ·{" "}
-                    {c.sequence.walking} min walking · +{c.sequence.extraTravel}{" "}
-                    min detour
+                    {c.sequence.walking} min walking ·{" "}
+                    {detourLabel(c.sequence.extraTravel)}
                   </p>
                   <p>
                     {c.remaining} min remaining, including setup and buffer.
@@ -545,10 +609,10 @@ function RemainingTime({
       >
         <div className="section-heading">
           <h3>
-            {window.gap.usable} min{" "}
+            {window.gap.usable} min still available ·{" "}
             {assignment.remainingChoice === "open"
               ? "kept open"
-              : "left for later"}
+              : "decide later"}
           </h3>
           {assignment.remainingChoice === "open" && <Leaf size={17} />}
         </div>

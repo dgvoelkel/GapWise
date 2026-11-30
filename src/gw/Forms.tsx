@@ -2,6 +2,7 @@ import {
   Children,
   cloneElement,
   useId,
+  useRef,
   useState,
   type FormEvent,
   type ReactElement,
@@ -10,6 +11,7 @@ import {
 import {
   type Activity,
   type Commitment,
+  type Gap,
   type Prefs,
   type Priority,
   DAYS,
@@ -17,12 +19,17 @@ import {
   categoryOf,
   commitmentError,
   energyOf,
+  travel,
 } from "./logic"
+import { Trash2 } from "lucide-react"
 import { Sheet } from "./components"
+import { COMMITMENT_HINT } from "./copy"
 import { Button } from "./ui"
 
 export const toStr = (m: number) =>
-  `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`
+  !Number.isFinite(m)
+    ? ""
+    : `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`
 export const toMin = (s: string) => {
   const [h, m] = s.split(":").map(Number)
   return h * 60 + m
@@ -31,30 +38,92 @@ export function Field({
   label,
   children,
   hint,
+  error,
+  required = false,
 }: {
   label: string
   children: ReactNode
   hint?: string
+  /** Shown under the field, and linked to it for screen readers. */
+  error?: string
+  required?: boolean
 }) {
   const id = useId()
   const child = Children.only(children) as ReactElement<{
     id?: string
     "aria-describedby"?: string
+    "aria-invalid"?: boolean
+    "aria-required"?: boolean
   }>
   const inputId = child.props.id ?? id
+  const describedBy = [
+    child.props["aria-describedby"],
+    hint && `${id}-hint`,
+    error && `${id}-error`,
+  ].filter(Boolean)
   return (
-    <div className="field">
-      <label htmlFor={inputId}>{label}</label>
+    <div className={`field ${error ? "has-error" : ""}`}>
+      <label
+        htmlFor={inputId}
+        className={required ? "is-required" : undefined}
+      >
+        {label}
+      </label>
       {cloneElement(child, {
         id: inputId,
-        "aria-describedby": hint
-          ? `${id}-hint`
-          : child.props["aria-describedby"],
+        "aria-describedby": describedBy.join(" ") || undefined,
+        "aria-invalid": error ? true : undefined,
+        "aria-required": required || undefined,
       })}
       {hint && <small id={`${id}-hint`}>{hint}</small>}
+      {error && (
+        <p className="field-error" id={`${id}-error`} role="alert">
+          {error}
+        </p>
+      )}
     </div>
   )
 }
+/**
+ * Live validation: a field's message shows once the field has been touched
+ * (changed or left), and a failed submit shows all of them and moves focus to
+ * the first invalid field.
+ */
+function useLiveErrors<K extends string>(errors: Record<K, string>) {
+  const form = useRef<HTMLFormElement>(null)
+  const [touched, setTouched] = useState<Partial<Record<K, boolean>>>({})
+  const touch = (...keys: K[]) =>
+    setTouched((t) => ({
+      ...t,
+      ...Object.fromEntries(keys.map((k) => [k, true])),
+    }))
+  return {
+    form,
+    touch,
+    // Leaving a field by pressing a button must not move that button mid-click.
+    onBlur: (key: K) => () => {
+      setTimeout(() => touch(key), 200)
+    },
+    shown: (key: K) => (touched[key] ? errors[key] : ""),
+    /** True when everything is valid. */
+    check: () => {
+      const keys = Object.keys(errors) as K[]
+      touch(...keys)
+      if (keys.every((k) => !errors[k])) return true
+      requestAnimationFrame(() =>
+        form.current
+          ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+          ?.focus(),
+      )
+      return false
+    },
+  }
+}
+const REQUIRED_NOTE = (
+  <p className="required-note">
+    <span aria-hidden="true">*</span> Required
+  </p>
+)
 export function BufferSelector({
   value,
   onChange,
@@ -103,14 +172,33 @@ export function BufferSelector({
     </div>
   )
 }
+/** What each pace means, on a walk this student is about to make. */
+export function PaceExample({ gap, prefs }: { gap?: Gap; prefs: Prefs }) {
+  const from = gap?.prev.location ?? "Gibson Hall"
+  const to =
+    gap && gap.next.location !== from
+      ? gap.next.location
+      : from === "Howard-Tilton Library"
+        ? "Gibson Hall"
+        : "Howard-Tilton Library"
+  const at = (pace: Prefs["pace"]) => travel(from, to, { ...prefs, pace })
+  return (
+    <p className="pace-example">
+      {from} → {to}: <b>{at("relaxed")} min</b> relaxed ·{" "}
+      <b>{at("normal")}</b> normal · <b>{at("brisk")}</b> brisk.
+    </p>
+  )
+}
 export function ActivityForm({
   initial,
   onSave,
   onClose,
+  onDelete,
 }: {
   initial?: Activity
   onSave: (a: Activity) => void
   onClose: () => void
+  onDelete?: () => void
 }) {
   const [a, setA] = useState<Activity>(() =>
     initial
@@ -127,22 +215,35 @@ export function ActivityForm({
           setup: 0,
         },
   )
-  const [error, setError] = useState("")
   const [deadline, setDeadline] = useState(a.deadline != null)
   const [window, setWindow] = useState(!!a.preferred)
+  const { form, touch, onBlur, shown, check } = useLiveErrors({
+    title: a.title.trim() ? "" : "Enter an activity name.",
+    duration:
+      !Number.isFinite(a.duration) || a.duration < 1 || a.duration > 480
+        ? "Duration must be between 1 and 480 minutes."
+        : "",
+    setup:
+      (a.setup ?? 0) < 0 || (a.setup ?? 0) > 120
+        ? "Setup time must be between 0 and 120 minutes."
+        : "",
+    location:
+      !a.flexibleLocation && !a.locations.length
+        ? "Choose a location or allow a flexible location."
+        : "",
+    deadline:
+      deadline && (!Number.isFinite(a.deadline) || a.deadline! < 0)
+        ? "Choose a deadline time."
+        : "",
+    // Written so that a cleared time (NaN) counts as invalid too.
+    window:
+      window && !(a.preferred && a.preferred[1] > a.preferred[0])
+        ? "The time window must end after it starts."
+        : "",
+  })
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (!a.title.trim()) return setError("Enter an activity name.")
-    if (!Number.isFinite(a.duration) || a.duration < 1 || a.duration > 480)
-      return setError("Duration must be between 1 and 480 minutes.")
-    if ((a.setup ?? 0) < 0 || (a.setup ?? 0) > 120)
-      return setError("Setup time must be between 0 and 120 minutes.")
-    if (!a.flexibleLocation && !a.locations.length)
-      return setError("Choose a location or allow a flexible location.")
-    if (deadline && (!Number.isFinite(a.deadline) || a.deadline! < 0))
-      return setError("Choose a deadline time.")
-    if (window && (!a.preferred || a.preferred[1] <= a.preferred[0]))
-      return setError("The time window must end after it starts.")
+    if (!check()) return
     onSave({
       ...a,
       title: a.title.trim(),
@@ -154,35 +255,45 @@ export function ActivityForm({
   }
   return (
     <Sheet title={initial ? "Edit activity" : "Add activity"} onClose={onClose}>
-      <form className="form-stack" onSubmit={submit}>
-        <Field label="Activity name">
+      <form className="form-stack" ref={form} noValidate onSubmit={submit}>
+        {REQUIRED_NOTE}
+        <Field label="Activity name" required error={shown("title")}>
           <input
-            autoFocus
-            required
             maxLength={100}
             value={a.title}
             placeholder="e.g. Pick up a package"
-            onChange={(e) => setA({ ...a, title: e.target.value })}
+            onBlur={onBlur("title")}
+            onChange={(e) => {
+              touch("title")
+              setA({ ...a, title: e.target.value })
+            }}
           />
         </Field>
         <div className="form-row">
-          <Field label="Duration (minutes)">
+          <Field label="Duration (minutes)" required error={shown("duration")}>
             <input
               type="number"
-              required
               min={1}
               max={480}
               value={a.duration}
-              onChange={(e) => setA({ ...a, duration: Number(e.target.value) })}
+              onBlur={onBlur("duration")}
+              onChange={(e) => {
+                touch("duration")
+                setA({ ...a, duration: Number(e.target.value) })
+              }}
             />
           </Field>
-          <Field label="Setup time (minutes)">
+          <Field label="Setup time (minutes)" error={shown("setup")}>
             <input
               type="number"
               min={0}
               max={120}
               value={a.setup ?? 0}
-              onChange={(e) => setA({ ...a, setup: Number(e.target.value) })}
+              onBlur={onBlur("setup")}
+              onChange={(e) => {
+                touch("setup")
+                setA({ ...a, setup: Number(e.target.value) })
+              }}
             />
           </Field>
         </div>
@@ -230,9 +341,10 @@ export function ActivityForm({
             </select>
           </Field>
         </div>
-        <Field label="Campus location">
+        <Field label="Campus location" error={shown("location")}>
           <select
             value={a.locations[0] ?? ""}
+            onBlur={onBlur("location")}
             onChange={(e) =>
               setA({
                 ...a,
@@ -251,7 +363,10 @@ export function ActivityForm({
           <input
             type="checkbox"
             checked={!!a.flexibleLocation}
-            onChange={(e) => setA({ ...a, flexibleLocation: e.target.checked })}
+            onChange={(e) => {
+              touch("location")
+              setA({ ...a, flexibleLocation: e.target.checked })
+            }}
           />
           <span>Location is flexible</span>
         </label>
@@ -306,14 +421,15 @@ export function ActivityForm({
                   ))}
                 </select>
               </Field>
-              <Field label="Deadline time">
+              <Field label="Deadline time" required error={shown("deadline")}>
                 <input
-                  required
                   type="time"
                   value={toStr(a.deadline ?? 780)}
-                  onChange={(e) =>
+                  onBlur={onBlur("deadline")}
+                  onChange={(e) => {
+                    touch("deadline")
                     setA({ ...a, deadline: toMin(e.target.value) })
-                  }
+                  }}
                 />
               </Field>
             </div>
@@ -335,12 +451,13 @@ export function ActivityForm({
           {window && (
             <>
               <div className="form-row">
-                <Field label="Preferred start">
+                <Field label="Preferred start" required>
                   <input
-                    required
                     type="time"
                     value={toStr(a.preferred?.[0] ?? 720)}
-                    onChange={(e) =>
+                    onBlur={onBlur("window")}
+                    onChange={(e) => {
+                      touch("window")
                       setA({
                         ...a,
                         preferred: [
@@ -348,15 +465,16 @@ export function ActivityForm({
                           a.preferred?.[1] ?? 840,
                         ],
                       })
-                    }
+                    }}
                   />
                 </Field>
-                <Field label="Preferred end">
+                <Field label="Preferred end" required error={shown("window")}>
                   <input
-                    required
                     type="time"
                     value={toStr(a.preferred?.[1] ?? 840)}
-                    onChange={(e) =>
+                    onBlur={onBlur("window")}
+                    onChange={(e) => {
+                      touch("window")
                       setA({
                         ...a,
                         preferred: [
@@ -364,7 +482,7 @@ export function ActivityForm({
                           toMin(e.target.value),
                         ],
                       })
-                    }
+                    }}
                   />
                 </Field>
               </div>
@@ -387,12 +505,13 @@ export function ActivityForm({
             onChange={(e) => setA({ ...a, notes: e.target.value })}
           />
         </Field>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
         <div className="form-actions">
+          {onDelete && (
+            <Button className="danger-text form-delete" onClick={onDelete}>
+              <Trash2 size={15} />
+              Delete activity
+            </Button>
+          )}
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
@@ -447,33 +566,77 @@ export function CommitmentForm({
       source: "Manual",
     },
   )
+  // A problem only saving or canceling can find.
   const [error, setError] = useState("")
+  const timeError = () => {
+    // The title is checked on its own, so both messages can show at once.
+    for (const item of initial ? [c] : commitmentInstances(c)) {
+      const problem = commitmentError({ ...item, title: "-" }, commitments)
+      if (problem)
+        return item.day === c.day ? problem : `${DAYS[item.day]}: ${problem}`
+    }
+    return ""
+  }
+  const { form, touch, onBlur, shown, check } = useLiveErrors({
+    title: commitmentError({ ...c, canceled: true, start: 0, end: 1 }, []),
+    time: timeError(),
+  })
+  const setTime = (next: Partial<Commitment>) => {
+    touch("time")
+    setC({ ...c, ...next })
+  }
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    const problem = commitmentError(c, commitments)
-    if (problem) setError(problem)
-    else setError(onSave({ ...c, title: c.title.trim() }) ?? "")
+    if (check()) setError(onSave({ ...c, title: c.title.trim() }) ?? "")
   }
   return (
     <Sheet
       title={initial ? "Edit commitment" : "Add commitment"}
       onClose={onClose}
     >
-      <form className="form-stack" onSubmit={submit}>
-        <Field label="Title">
+      <p className="sheet-hint">{COMMITMENT_HINT}</p>
+      <form className="form-stack" ref={form} noValidate onSubmit={submit}>
+        {onCancel && initial && (
+          <div className="commitment-status">
+            <span>
+              {initial.canceled
+                ? "This commitment is canceled."
+                : "Not happening? Its time joins the gaps around it."}
+            </span>
+            <Button
+              variant="secondary"
+              size="small"
+              className={initial.canceled ? "" : "danger-text"}
+              onClick={() => setError(onCancel() ?? "")}
+            >
+              {initial.canceled
+                ? "Restore commitment"
+                : "Cancel this commitment"}
+            </Button>
+          </div>
+        )}
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        {REQUIRED_NOTE}
+        <Field label="Title" required error={shown("title")}>
           <input
-            autoFocus
-            required
             maxLength={100}
             value={c.title}
             placeholder="e.g. Office hours"
-            onChange={(e) => setC({ ...c, title: e.target.value })}
+            onBlur={onBlur("title")}
+            onChange={(e) => {
+              touch("title")
+              setC({ ...c, title: e.target.value })
+            }}
           />
         </Field>
         <Field label="Day">
           <select
             value={c.day}
-            onChange={(e) => setC({ ...c, day: Number(e.target.value) })}
+            onChange={(e) => setTime({ day: Number(e.target.value) })}
           >
             {DAYS.map((d, i) => (
               <option key={i} value={i}>
@@ -483,20 +646,20 @@ export function CommitmentForm({
           </select>
         </Field>
         <div className="form-row">
-          <Field label="Start time">
+          <Field label="Start time" required>
             <input
-              required
               type="time"
               value={toStr(c.start)}
-              onChange={(e) => setC({ ...c, start: toMin(e.target.value) })}
+              onBlur={onBlur("time")}
+              onChange={(e) => setTime({ start: toMin(e.target.value) })}
             />
           </Field>
-          <Field label="End time">
+          <Field label="End time" required error={shown("time")}>
             <input
-              required
               type="time"
               value={toStr(c.end)}
-              onChange={(e) => setC({ ...c, end: toMin(e.target.value) })}
+              onBlur={onBlur("time")}
+              onChange={(e) => setTime({ end: toMin(e.target.value) })}
             />
           </Field>
         </div>
@@ -551,8 +714,7 @@ export function CommitmentForm({
                   aria-pressed={c.recurrence.includes(d)}
                   className={c.recurrence.includes(d) ? "is-active" : ""}
                   onClick={() =>
-                    setC({
-                      ...c,
+                    setTime({
                       recurrence: c.recurrence.includes(d)
                         ? c.recurrence.filter((x) => x !== d)
                         : [...c.recurrence, d],
@@ -573,37 +735,26 @@ export function CommitmentForm({
             Repeats {c.recurrence.join(", ")}. Changes apply to this occurrence.
           </p>
         )}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
         <div className="form-actions">
           <Button variant="secondary" onClick={onClose}>
-            Cancel
+            Close
           </Button>
           <Button variant="primary" type="submit">
             {initial ? "Save changes" : "Add to calendar"}
           </Button>
         </div>
-        {onCancel && (
-          <Button
-            className="danger-text"
-            onClick={() => setError(onCancel() ?? "")}
-          >
-            {initial?.canceled ? "Restore commitment" : "Cancel commitment"}
-          </Button>
-        )}
       </form>
     </Sheet>
   )
 }
 export function SetupForm({
   prefs,
+  gap,
   onClose,
   onSave,
 }: {
   prefs: Prefs
+  gap?: Gap
   onClose: () => void
   onSave: (p: Prefs) => void
 }) {
@@ -633,17 +784,7 @@ export function SetupForm({
             <option value="brisk">Brisk</option>
           </select>
         </Field>
-        <Field label="Planning style">
-          <select
-            value={p.style}
-            onChange={(e) =>
-              setP({ ...p, style: e.target.value as Prefs["style"] })
-            }
-          >
-            <option value="moment">Decide in the moment</option>
-            <option value="ahead">Plan ahead</option>
-          </select>
-        </Field>
+        <PaceExample gap={gap} prefs={p} />
         <Button variant="primary" onClick={() => onSave(p)}>
           Save preferences
         </Button>

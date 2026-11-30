@@ -1,6 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react"
 import { createPortal } from "react-dom"
-import { Flag, LocateFixed, MapPin as MapPinIcon } from "lucide-react"
+import { placeByName } from "../logic"
+import { Button } from "../ui"
+import { type LabelBox, arrangeLabels } from "./labels"
+import { Check, Flag, LocateFixed, MapPin as MapPinIcon, RotateCcw } from "lucide-react"
 import {
   Map as MapLibreMap,
   Marker,
@@ -43,13 +55,24 @@ export type MapLeg = {
 export type MapPin = {
   id: string
   place: string
-  /** Accessible name; also the tooltip. */
+  /** Accessible name. */
   label: string
-  kind: "start" | "next" | "option" | "place"
+  /** Activity title, for option and planned pins. */
+  title?: string
+  kind: "start" | "next" | "option" | "planned" | "place"
   number?: number
   selected?: boolean
   icon?: ReactNode
 }
+/** Which building names stay on the map; hovering or focusing a pin shows its own. */
+export type MapLabels = "none" | "route" | "all"
+export type MapPopup = {
+  pinId: string
+  label: string
+  content: ReactNode
+  onClose: () => void
+}
+export type MapStatus = "loading" | "ready" | "failed"
 type Props = {
   interactive?: boolean
   /** What to frame on load / when the inputs change. */
@@ -66,11 +89,37 @@ type Props = {
   fallback?: ReactNode
   /** Padding used when framing content. */
   padding?: number
+  onStatusChange?: (status: MapStatus) => void
+  labels?: MapLabels
+  /** A small card anchored to one pin. */
+  popup?: MapPopup
 }
 
 const reducedMotion = () =>
   typeof window !== "undefined" &&
   window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+
+const SPREAD = 38
+/** Pins that share a building fan out sideways so none hides another. */
+function pinOffset(pins: MapPin[], pin: MapPin): [number, number] {
+  const group = pins.filter((p) => p.place === pin.place)
+  const index = group.findIndex((p) => p.id === pin.id)
+  return [
+    group.length > 1 ? (index - (group.length - 1) / 2) * SPREAD : 0,
+    group.length > 2 ? (index % 2 ? -14 : 0) : 0,
+  ]
+}
+const shortName = (place: string) => placeByName(place)?.short || place
+const tipText = (pin: MapPin) =>
+  pin.kind === "start"
+    ? `Start · ${pin.place}`
+    : pin.kind === "next"
+      ? `Next · ${pin.place}`
+      : pin.kind === "option" && pin.title
+        ? `${pin.number == null ? "" : `${pin.number}. `}${pin.title} · ${pin.place}`
+        : pin.kind === "planned" && pin.title
+          ? `Planned: ${pin.title} · ${pin.place}`
+          : pin.place
 
 function legsToGeoJSON(legs: MapLeg[]) {
   return {
@@ -88,7 +137,19 @@ function legsToGeoJSON(legs: MapLeg[]) {
   }
 }
 
-export default function CampusMapGL({
+export default function CampusMapGL(props: Props) {
+  // A retry remounts the whole map, so it starts again from the first style.
+  const [attempt, setAttempt] = useState(0)
+  return (
+    <CampusMap
+      key={attempt}
+      {...props}
+      onRetry={() => setAttempt((n) => n + 1)}
+    />
+  )
+}
+
+function CampusMap({
   interactive = false,
   fit = "content",
   legs = [],
@@ -99,7 +160,11 @@ export default function CampusMapGL({
   className = "",
   fallback = "Map couldn’t load. Walking times still work.",
   padding,
-}: Props) {
+  onStatusChange,
+  labels = "none",
+  popup,
+  onRetry,
+}: Props & { onRetry: () => void }) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<MapLibreMap | null>(null)
   const styleIndex = useRef(0)
@@ -109,6 +174,11 @@ export default function CampusMapGL({
     {},
   )
   const markers = useRef<Record<string, Marker>>({})
+
+  const status: MapStatus = failed ? "failed" : ready ? "ready" : "loading"
+  const report = useRef(onStatusChange)
+  report.current = onStatusChange
+  useEffect(() => report.current?.(status), [status])
 
   // Mount once.
   useEffect(() => {
@@ -132,8 +202,9 @@ export default function CampusMapGL({
         dragRotate: false,
         touchPitch: false,
       })
-    } catch {
+    } catch (error) {
       // WebGL unavailable (very old browser, or a headless run without GPU).
+      console.warn(`Map couldn't start (${STYLES[0]}):`, error)
       setFailed(true)
       return
     }
@@ -147,7 +218,12 @@ export default function CampusMapGL({
       if (/sprite|glyph|image/i.test(message)) return
       styleIndex.current += 1
       if (styleIndex.current < STYLES.length) m.setStyle(STYLES[styleIndex.current])
-      else setFailed(true)
+      else {
+        console.warn(
+          `Map couldn't load (${STYLES[STYLES.length - 1]}): ${message}`,
+        )
+        setFailed(true)
+      }
     })
     m.on("load", () => {
       if (disposed) return
@@ -220,20 +296,11 @@ export default function CampusMapGL({
     if (!m) return
     const next: Record<string, HTMLElement> = {}
     const seen = new Set<string>()
-    // Pins that share a building fan out sideways so none hides another.
-    const perPlace: Record<string, MapPin[]> = {}
-    for (const pin of pins) (perPlace[pin.place] ??= []).push(pin)
     for (const pin of pins) {
       const coord = placeCoord(pin.place)
       if (!coord) continue
       seen.add(pin.id)
-      const group = perPlace[pin.place]
-      const index = group.indexOf(pin)
-      const spread = group.length > 1 ? 38 : 0
-      const offset: [number, number] = [
-        (index - (group.length - 1) / 2) * spread,
-        group.length > 2 ? (index % 2 ? -14 : 0) : 0,
-      ]
+      const offset = pinOffset(pins, pin)
       let marker = markers.current[pin.id]
       if (!marker) {
         const host = document.createElement("div")
@@ -283,6 +350,108 @@ export default function CampusMapGL({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentKey, ready])
 
+  // Building names that stay on the map.
+  const labelLayer = useRef<HTMLDivElement>(null)
+  const labelled =
+    labels === "none"
+      ? []
+      : [
+          ...new Set(
+            pins
+              .filter(
+                (p) =>
+                  labels === "all" || p.kind === "start" || p.kind === "next",
+              )
+              .map((p) => p.place),
+          ),
+        ].filter((place) => placeCoord(place))
+  useLayoutEffect(() => {
+    const m = map.current
+    const layer = labelLayer.current
+    if (!m || !layer || failed || !labelled.length) return
+    const nodes = Array.from(layer.children) as HTMLElement[]
+    let offsets: Record<string, { x: number; y: number }> = {}
+    const paint = () => {
+      for (const node of nodes) {
+        const place = node.dataset.place!
+        const p = m.project(placeCoord(place)!)
+        const o = offsets[place] ?? { x: 0, y: 0 }
+        node.style.transform = `translate(${Math.round(p.x + o.x)}px, ${Math.round(p.y + o.y)}px) translate(-50%, -50%)`
+      }
+    }
+    const arrange = () => {
+      const all = [...new Set(pins.map((p) => p.place))].filter(placeCoord)
+      const boxes: LabelBox[] = all.map((place) => {
+        const group = pins.filter((p) => p.place === place)
+        const node = nodes.find((n) => n.dataset.place === place)
+        const p = m.project(placeCoord(place)!)
+        const small = group.every((g) => g.kind === "place")
+        return {
+          id: place,
+          x: p.x,
+          y: p.y - (group.length > 2 ? 7 : 0),
+          halfW: (small ? 12 : 20) + ((group.length - 1) / 2) * SPREAD,
+          halfH: (small ? 12 : 20) + (group.length > 2 ? 7 : 0),
+          w: node?.offsetWidth ?? 0,
+          h: node?.offsetHeight ?? 0,
+        }
+      })
+      const box = layer.getBoundingClientRect()
+      // The legend and attribution take the bottom edge of the full map.
+      const height = box.height - (interactive ? 52 : 0)
+      offsets = arrangeLabels(boxes, { width: box.width, height })
+      for (const b of boxes) offsets[b.id].y += b.y - m.project(placeCoord(b.id)!).y
+      paint()
+    }
+    arrange()
+    m.on("move", paint)
+    m.on("moveend", arrange)
+    m.on("resize", arrange)
+    return () => {
+      m.off("move", paint)
+      m.off("moveend", arrange)
+      m.off("resize", arrange)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labels, pinKey, ready, failed])
+
+  // The hovered or focused pin's name, and the selected option's card.
+  const [pointed, setPointed] = useState<string>()
+  const tip = useRef<HTMLDivElement>(null)
+  const card = useRef<HTMLDivElement>(null)
+  const pointedPin =
+    pointed !== popup?.pinId ? pins.find((p) => p.id === pointed) : undefined
+  const popupPin = popup && pins.find((p) => p.id === popup.pinId)
+  useLayoutEffect(() => {
+    const m = map.current
+    if (!m || failed) return
+    const anchor = (node: HTMLElement | null, pin?: MapPin) => {
+      const coord = pin && placeCoord(pin.place)
+      if (!node || !coord) return
+      const p = m.project(coord)
+      const [dx, dy] = pinOffset(pins, pin)
+      const radius = pin.kind === "place" ? 14 : 24
+      const half = node.offsetWidth / 2
+      const width = m.getContainer().clientWidth
+      const x = Math.max(half + 4, Math.min(width - half - 4, p.x + dx))
+      const above = p.y + dy - radius - node.offsetHeight
+      const y = above >= 4 ? above : p.y + dy + radius
+      node.style.transform = `translate(${Math.round(x - half)}px, ${Math.round(y)}px)`
+    }
+    const update = () => {
+      anchor(tip.current, pointedPin)
+      anchor(card.current, popupPin)
+    }
+    update()
+    m.on("move", update)
+    m.on("resize", update)
+    return () => {
+      m.off("move", update)
+      m.off("resize", update)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pointedPin?.id, popupPin?.id, pinKey, ready, failed])
+
   // Keep the canvas sized to its container.
   useEffect(() => {
     const el = container.current
@@ -304,6 +473,10 @@ export default function CampusMapGL({
         <div className="campus-map-fallback" role="status">
           <MapPinIcon size={18} />
           <span>{fallback}</span>
+          <Button variant="secondary" size="small" onClick={onRetry}>
+            <RotateCcw size={14} />
+            Retry map
+          </Button>
         </div>
       )}
       {!failed && !ready && (
@@ -322,13 +495,69 @@ export default function CampusMapGL({
       {pins.map((pin) => {
         const host = markerHosts[pin.id]
         if (!host) return null
-        return createPortal(<Pin key={pin.id} pin={pin} onPin={onPin} />, host)
+        return createPortal(
+          <Pin
+            key={pin.id}
+            pin={pin}
+            onPin={onPin}
+            focusable={interactive}
+            onPoint={setPointed}
+          />,
+          host,
+        )
       })}
+      {!failed && labelled.length > 0 && (
+        <div ref={labelLayer} className="gw-label-layer" aria-hidden="true">
+          {labelled.map((place) => (
+            <span key={place} className="gw-pin-label" data-place={place}>
+              {shortName(place)}
+            </span>
+          ))}
+        </div>
+      )}
+      {!failed && pointedPin && (
+        <div ref={tip} className="gw-pin-tip" aria-hidden="true">
+          {tipText(pointedPin)}
+        </div>
+      )}
+      {!failed && popup && popupPin && (
+        <div
+          ref={card}
+          className="gw-pin-popup"
+          role="group"
+          aria-label={popup.label}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") popup.onClose()
+          }}
+        >
+          {popup.content}
+        </div>
+      )}
     </div>
   )
 }
 
-function Pin({ pin, onPin }: { pin: MapPin; onPin?: (pin: MapPin) => void }) {
+function Pin({
+  pin,
+  onPin,
+  focusable,
+  onPoint,
+}: {
+  pin: MapPin
+  onPin?: (pin: MapPin) => void
+  focusable: boolean
+  onPoint: (id: string | undefined) => void
+}) {
+  const point = {
+    onPointerEnter: (e: PointerEvent) => {
+      if (e.pointerType === "mouse") onPoint(pin.id)
+    },
+    onPointerLeave: () => onPoint(undefined),
+    onFocus: (e: FocusEvent) => {
+      if (e.target.matches(":focus-visible")) onPoint(pin.id)
+    },
+    onBlur: () => onPoint(undefined),
+  }
   const className = `gw-pin gw-pin--${pin.kind} ${pin.selected ? "is-selected" : ""}`
   const content =
     pin.kind === "start" ? (
@@ -337,17 +566,19 @@ function Pin({ pin, onPin }: { pin: MapPin; onPin?: (pin: MapPin) => void }) {
       <Flag size={15} aria-hidden="true" />
     ) : pin.kind === "option" ? (
       pin.icon ?? pin.number
+    ) : pin.kind === "planned" ? (
+      <Check size={17} aria-hidden="true" />
     ) : (
       <MapPinIcon size={13} aria-hidden="true" />
     )
-  if (onPin && (pin.kind === "option" || pin.kind === "place"))
+  if (onPin && pin.kind !== "start" && pin.kind !== "next")
     return (
       <button
         type="button"
         className={className}
         aria-label={pin.label}
         aria-pressed={pin.selected}
-        title={pin.label}
+        {...point}
         onClick={() => onPin(pin)}
       >
         {content}
@@ -357,7 +588,13 @@ function Pin({ pin, onPin }: { pin: MapPin; onPin?: (pin: MapPin) => void }) {
       </button>
     )
   return (
-    <span className={className} role="img" aria-label={pin.label} title={pin.label}>
+    <span
+      className={className}
+      role="img"
+      aria-label={pin.label}
+      tabIndex={focusable ? 0 : undefined}
+      {...point}
+    >
       {content}
       {pin.kind === "option" && pin.number != null && pin.icon && (
         <span className="gw-pin-number">{pin.number}</span>

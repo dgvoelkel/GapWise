@@ -8,9 +8,7 @@ import {
   Leaf,
   ListTodo,
   Map as MapIcon,
-  RotateCcw,
   Settings as SettingsIcon,
-  X,
 } from "lucide-react"
 import {
   type Activity,
@@ -30,7 +28,9 @@ import {
   rank,
 } from "./gw/logic"
 import {
+  type Assignment,
   type State,
+  assignedSequence,
   assignmentIds,
   assignmentIssues,
   availableActivities,
@@ -41,7 +41,7 @@ import {
   reconcileSchedule,
   startingState,
 } from "./gw/state"
-import { type PersonaId, PERSONAS, isPersonaId } from "./gw/personas"
+import { type PersonaId, type Tab, PERSONAS, isPersonaId } from "./gw/personas"
 import PersonaPicker from "./gw/PersonaPicker"
 import HelpSheet from "./gw/HelpSheet"
 import CampusToday from "./gw/CampusToday"
@@ -59,19 +59,21 @@ import {
   toMin,
   toStr,
 } from "./gw/Forms"
+import Toast, { type Notice } from "./gw/Toast"
 import { Confirmation, EmptyState, FitBadge, Sheet } from "./gw/components"
 import { type GapActions } from "./gw/GapWorkspace"
 import { type Selection } from "./gw/MapPanel"
+import { detourLabel } from "./gw/copy"
 import { Button, RangeInput } from "./gw/ui"
 import {
   appendToGap,
+  gapFigures,
   remainingState,
   remainingWindow,
   removeFromGap,
   scheduledActivityGap,
 } from "./gw/plan-time"
 
-type Tab = "today" | "plan" | "map" | "acts" | "settings"
 type Detail = {
   kind: "details"
   id: string
@@ -95,7 +97,7 @@ type Modal = Detail | {
 } | {
   kind: "delete"
   id: string
-  returnTo?: Detail
+  returnTo?: Modal
 } | {
   kind: "setup" | "clock" | "reset" | "switch" | "picker" | "help"
 }
@@ -105,7 +107,8 @@ type MapReturn = {
 }
 type HistoryEntry = {
   before: State
-  label: string
+  /** Describes the state Undo brings back. */
+  undoLabel: string
 }
 const TABS: Tab[] = ["today", "plan", "map", "acts", "settings"]
 /**
@@ -143,6 +146,11 @@ const NAV = [
   ["settings", "Settings", SettingsIcon],
 ] as const
 
+/** "Print assignment + Coffee" for a planned gap, else "". */
+const planTitles = (s: State, a: Assignment) =>
+  assignmentIds(a)
+    .map((id) => s.acts.find((x) => x.id === id)?.title ?? "Activity")
+    .join(" + ")
 function currentGap(s: State) {
   const gaps = allGaps(s.cs, s.prefs).filter(
     (g) => g.day === 0 && futureGap(g, s.now),
@@ -182,7 +190,7 @@ export default function App() {
   // After choosing a student (or an empty schedule), the buffer step still runs.
   const [pendingSetup, setPendingSetup] = useState(false)
   const [history, setHistory] = useState<HistoryEntry[]>([])
-  const [notice, setNotice] = useState("")
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [storageWarning, setStorageWarning] = useState(false)
   const page = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -227,22 +235,53 @@ export default function App() {
     mapBase && mapRemainingStart != null
       ? remainingWindow(state, mapBase, mapRemainingStart)
       : undefined
+  const mapChoice = mapBase && state.assign[mapBase.key]
+  const mapPlanned =
+    mapBase && mapChoice?.kind === "act"
+      ? assignedSequence(state, mapBase, mapChoice).evaluations
+      : []
   const mapGap = mapWindow?.gap ?? (mapBase && effective(mapBase))
   const contextGap =
     tab === "plan" ? planGap : tab === "map" ? mapGap : rightGap
   const issues = useMemo(() => assignmentIssues(state), [state])
 
-  const change = (next: State, label: string) => {
-    setHistory((h) => [...h.slice(-24), { before: state, label }])
-    setState(next)
-    setNotice(label)
+  const succeed = (text: string) => setNotice({ text, tone: "success" })
+  const fail = (text: string) => setNotice({ text, tone: "error" })
+  const change = (next: State, label: string, undoLabel: string) => {
+    setHistory((h) => [...h.slice(-24), { before: state, undoLabel }])
+    // A view choice, not part of the schedule: it outlives resets and undo.
+    setState({ ...next, mapLabels: state.mapLabels })
+    succeed(label)
+  }
+  const titleOf = (id: string) =>
+    state.acts.find((a) => a.id === id)?.title ?? "Activity"
+  const titlesOf = (ids: string[]) => ids.map(titleOf).join(" + ")
+  const areOrIs = (ids: string[]) => (ids.length > 1 ? "are" : "is")
+  const gapName = (g?: Gap) =>
+    g
+      ? `${DAYS[g.day].toLowerCase()}’s ${fmt(effective(g).start)} gap`
+      : "its gap"
+  /** What a gap goes back to when a choice made over it is undone. */
+  const restoredChoice = (key: string) => {
+    const choice = state.assign[key]
+    const name = gapName(gaps.find((g) => g.key === key))
+    if (choice?.kind === "act") {
+      const ids = assignmentIds(choice)
+      return `${titlesOf(ids)} ${areOrIs(ids)} back in ${name}.`
+    }
+    const Name = name[0].toUpperCase() + name.slice(1)
+    return choice?.kind === "open"
+      ? `${Name} is kept open again.`
+      : choice?.kind === "skip"
+        ? `${Name} is skipped for now again.`
+        : `${Name} is undecided again.`
   }
   const undo = () => {
     const last = history[history.length - 1]
     if (!last) return
-    setState(last.before)
+    setState({ ...last.before, mapLabels: state.mapLabels })
     setHistory((h) => h.slice(0, -1))
-    setNotice(`Undone. ${last.label}`)
+    succeed(last.undoLabel)
   }
   const pickGap = (g: Gap) => {
     if (tab === "map") {
@@ -287,13 +326,13 @@ export default function App() {
   ) => {
     const original = gaps.find((g) => g.key === requested.key)
     if (!original || !futureGap(original, state.now)) {
-      setNotice("This gap is no longer available. Choose an upcoming gap.")
+      fail("This gap is no longer available. Choose an upcoming gap.")
       return
     }
     if (remaining) {
       const result = appendToGap(state, requested, ids, location)
       if ("error" in result) {
-        setNotice(result.error)
+        fail(result.error)
         setModal({
           kind: "details",
           id: ids[0],
@@ -308,7 +347,8 @@ export default function App() {
           ...state,
           assign: { ...state.assign, [original.key]: result.assignment },
         },
-        `${ids.map((id) => state.acts.find((a) => a.id === id)?.title).join(" + ")} added to the available time. Your earlier plan has been kept.`,
+        `${ids.map((id) => state.acts.find((a) => a.id === id)?.title).join(" + ")} added to the time still available. Your earlier plan has been kept.`,
+        `${titlesOf(ids)} removed from ${gapName(original)}. Your earlier plan has been kept.`,
       )
       setSelection({ id: ids[0], location })
       setModal(null)
@@ -332,7 +372,7 @@ export default function App() {
       !ids.length ||
       new Set(ids).size !== ids.length
     ) {
-      setNotice(
+      fail(
         "This activity or gap is already planned. Change the existing plan first.",
       )
       return
@@ -342,7 +382,7 @@ export default function App() {
     )
     const seq = evaluateSequence(chosen, g, state.prefs)
     if (seq.fit === "none") {
-      setNotice(seq.reason)
+      fail(seq.reason)
       setModal({ kind: "details", id: ids[0], gapKey: g.key, location })
       return
     }
@@ -367,7 +407,8 @@ export default function App() {
           },
         },
       },
-      `${title} added to ${DAYS[g.day].toLowerCase()}’s ${fmt(g.start)} gap.`,
+      `${title} added to ${gapName(g)}.`,
+      `${title} removed from ${gapName(g)}.`,
     )
     setSelection({ id: ids[0], location })
     setModal(null)
@@ -378,6 +419,7 @@ export default function App() {
     change(
       { ...state, assign: next },
       "Gap choice removed. You can decide again.",
+      restoredChoice(key),
     )
   }
   const choose = (g: Gap, kind: "open" | "skip") => {
@@ -387,6 +429,7 @@ export default function App() {
       kind === "open"
         ? "Gap kept open. This time is yours."
         : "Skipped for now.",
+      restoredChoice(g.key),
     )
     setSelection({ id: "" })
     setModal(null)
@@ -404,6 +447,7 @@ export default function App() {
             : "All activities marked completed."
           : "Activity marked completed."
         : "Activity marked unfinished.",
+      `${titlesOf(ids)} ${areOrIs(ids)} ${done ? "unfinished" : "completed"} again.`,
     )
   }
   const actions: GapActions = {
@@ -423,6 +467,7 @@ export default function App() {
       setMapRemainingStart(remaining ? g?.start : undefined)
       if (id) setSelection({ id, location })
       setMapReturn({ tab, detail: modal?.kind === "details" })
+      setNotice(null)
       setModal(null)
       setTab("map")
     },
@@ -440,6 +485,7 @@ export default function App() {
           },
         },
         "Activity dismissed for this gap.",
+        `${titleOf(id)} is back in suggestions.`,
       )
       if (selection.id === id) {
         const next = rank(
@@ -454,6 +500,7 @@ export default function App() {
       change(
         { ...state, dismissed: { ...state.dismissed, [g.key]: [] } },
         "Dismissed activities restored.",
+        `${titlesOf(state.dismissed[g.key] ?? [])} ${areOrIs(state.dismissed[g.key] ?? [])} dismissed for this gap again.`,
       ),
     onFindTime: openFindTime,
     onRemove: (requested, id) => {
@@ -465,7 +512,8 @@ export default function App() {
       else delete assign[g.key]
       change(
         { ...state, assign },
-        "Activity removed from this gap. Its time is available again.",
+        "Activity removed from this gap. Its time is free again.",
+        `${titleOf(id)} is back in ${gapName(g)}.`,
       )
       if (selection.id === id) setSelection({ id: "" })
     },
@@ -484,11 +532,20 @@ export default function App() {
           ? "Remaining time kept open. Your scheduled activities are unchanged."
           : kind === "skip"
             ? "Remaining time left for later. Your scheduled activities are unchanged."
-            : "Remaining time is available to plan again.",
+            : "Remaining time is free to plan again.",
+        choice.remainingChoice === "open"
+          ? "Remaining time is kept open again."
+          : choice.remainingChoice === "skip"
+            ? "Remaining time is left for later again."
+            : "Remaining time is free to plan again.",
       )
     },
   }
-  const changeSchedule = (cs: Commitment[], commitment: Commitment) => {
+  const changeSchedule = (
+    cs: Commitment[],
+    commitment: Commitment,
+    undoLabel: string,
+  ) => {
     const next = reconcileSchedule(state, cs)
     const nextGaps = allGaps(next.cs, next.prefs)
     const affected = gaps.filter(
@@ -519,17 +576,26 @@ export default function App() {
           futureGap(g, state.now),
       )
     const mergedNow = merged ? effective(merged) : undefined
+    // A planned activity uses part of the gap: say what it leaves, too.
+    const planNote = (g?: Gap) => {
+      const choice = g && next.assign[g.key]
+      if (!g || choice?.kind !== "act") return ""
+      if (assignedSequence(next, g, choice).fit === "none") return ""
+      const walk = assignmentIds(choice).length > 1 ? "their walks" : "its walk"
+      return ` After ${planTitles(next, choice)} and ${walk}, ${gapFigures(next, g).stillAvailable} are still available.`
+    }
     change(
       next,
       `Your schedule changed. ${
         merged && mergedNow
-          ? `${commitment.title} is canceled, so your ${fmt(merged.start)}–${fmt(merged.end)} gap is now ${dur(merged.total)} long with ${mergedNow.usable} usable minutes before ${merged.next.title}.`
+          ? `${commitment.title} is canceled, so your ${fmt(merged.start)}–${fmt(merged.end)} gap is now ${dur(merged.total)} long with ${mergedNow.usable} usable minutes before ${merged.next.title}.${planNote(merged)}`
           : beforeUsable != null &&
               afterUsable != null &&
               beforeUsable !== afterUsable
-            ? `Available time changed from ${beforeUsable} to ${afterUsable} minutes before ${after!.next.title}.`
+            ? `Usable time changed from ${beforeUsable} to ${afterUsable} minutes before ${after!.next.title}.${planNote(after)}`
             : `${commitment.title} updated. Available gaps have been recalculated.`
       }`,
+      undoLabel,
     )
     setModal(null)
   }
@@ -542,7 +608,13 @@ export default function App() {
       if (error) return `${DAYS[item.day]}: ${error}`
       cs = [...cs, item]
     }
-    changeSchedule(cs, c)
+    changeSchedule(
+      cs,
+      c,
+      exists
+        ? `${c.title} is back to how it was.`
+        : `${c.title} is no longer on your calendar.`,
+    )
     return undefined
   }
   const toggleCancel = (c: Commitment) => {
@@ -552,6 +624,9 @@ export default function App() {
     changeSchedule(
       state.cs.map((x) => (x.id === c.id ? next : x)),
       c,
+      c.canceled
+        ? `${c.title} is canceled again.`
+        : `${c.title} is back on your calendar.`,
     )
     return undefined
   }
@@ -565,6 +640,9 @@ export default function App() {
           : [...state.acts, a],
       },
       `${a.title} saved. Recommendations updated.`,
+      editing
+        ? `${a.title} is back to how it was.`
+        : `${a.title} is no longer on your list.`,
     )
     setSelection({ id: a.id })
     setModal(
@@ -600,6 +678,7 @@ export default function App() {
     change(
       { ...state, acts, assign: assignments },
       "Activity deleted. Any remaining activities in its plan have been kept.",
+      `${titleOf(id)} is back on your list, along with any plans.`,
     )
     setModal(null)
   }
@@ -609,11 +688,13 @@ export default function App() {
       setMapRemainingStart(undefined)
       setMapReturn(undefined)
     }
+    setNotice(null)
     setModal(null)
     setTab(next)
   }
   const returnFromMap = () => {
     if (!mapReturn) return
+    setNotice(null)
     let nextTab = mapReturn.tab
     if (
       mapGap &&
@@ -684,6 +765,7 @@ export default function App() {
       change(
         { ...state, assign: next },
         `${findingActivities.map((a) => a.title).join(" + ")} moved to ${DAYS[g.day].toLowerCase()} at ${fmt(g.start)}.`,
+        `${findingActivities.map((a) => a.title).join(" + ")} moved back to ${gapName(gaps.find((x) => x.key === findModal.exclude))}.`,
       )
     }
     exploreGap(g, findingActivities[0])
@@ -729,9 +811,14 @@ export default function App() {
     change(
       { ...state, prefs },
       "Preferences saved. Walking, usable time, and activity fits updated.",
+      "Your earlier preferences are back.",
     )
   const changeTime = (now: number) => {
-    change({ ...state, now }, `Planning time updated to ${fmt(now)}.`)
+    change(
+      { ...state, now },
+      `Planning time updated to ${fmt(now)}.`,
+      `Planning time is back to ${fmt(state.now)}.`,
+    )
   }
   const startAs = (id: PersonaId | "empty", firstRun: boolean) => {
     const next = id === "empty" ? emptyState() : personaState(id)
@@ -743,7 +830,13 @@ export default function App() {
       setState({ ...next, onboarded: false })
       setPendingSetup(true)
     } else {
-      change(next, label)
+      change(
+        next,
+        label,
+        state.persona
+          ? `Back to ${PERSONAS[state.persona].name}’s schedule.`
+          : "Back to your own schedule.",
+      )
     }
     setTab("today")
     setPlanDay(0)
@@ -756,6 +849,7 @@ export default function App() {
     setModal({ kind: hasChanges(state) ? "switch" : "picker" })
   const addCommitment = (day = planDay) => setModal({ kind: "commitment", day })
   const pageToPlan = () => {
+    setNotice(null)
     if (contextGap) exploreGap(contextGap)
     else {
       setPlanDay(0)
@@ -812,12 +906,11 @@ export default function App() {
             <Button
               className="header-clock"
               onClick={() => setModal({ kind: "clock" })}
-              aria-label={`Planning clock, ${fmt(state.now)}`}
+              aria-label={`Planning clock, ${fmt(state.now)} ${DATE_LABELS[0]}`}
             >
               <Clock3 size={16} />
               <span>
-                {fmt(state.now)}
-                <small>{DATE_LABELS[0]}</small>
+                {fmt(state.now)} <small>{DATE_LABELS[0]}</small>
               </span>
             </Button>
             <Button
@@ -836,24 +929,6 @@ export default function App() {
               <div className="storage-warning" role="alert">
                 Changes cannot be saved in this tab. Keep it open to retain your
                 plan.
-              </div>
-            )}
-            {notice && (
-              <div className="product-notice" role="status">
-                <span>{notice}</span>
-                {history.length > 0 && (
-                  <Button size="small" onClick={undo}>
-                    <RotateCcw size={14} />
-                    Undo
-                  </Button>
-                )}
-                <Button
-                  size="icon"
-                  aria-label="Dismiss notification"
-                  onClick={() => setNotice("")}
-                >
-                  <X size={16} />
-                </Button>
               </div>
             )}
             {issues.length > 0 && (
@@ -955,11 +1030,15 @@ export default function App() {
                   mapWindow && mapBase ? remainingState(state, mapBase) : state
                 }
                 gap={mapGap}
+                figures={mapBase && gapFigures(state, mapBase)}
+                planned={mapPlanned}
+                remaining={!!mapWindow}
                 selection={selection}
                 actions={mapActions}
                 onGap={pickGap}
                 onCommitment={openCommitment}
                 onPlan={pageToPlan}
+                onLabels={(mapLabels) => setState({ ...state, mapLabels })}
                 onReturn={mapReturn ? returnFromMap : undefined}
                 returnLabel={
                   mapReturn?.detail
@@ -998,6 +1077,15 @@ export default function App() {
           </div>
         </div>
       </div>
+      {notice && (
+        <Toast
+          notice={notice}
+          canUndo={history.length > 0}
+          paused={!!modal}
+          onUndo={undo}
+          onDismiss={() => setNotice(null)}
+        />
+      )}
       {modal?.kind === "details" && detailActivity && (
         <ActivityDetails
           activity={detailActivity}
@@ -1033,6 +1121,16 @@ export default function App() {
           initial={modal.activity}
           onSave={saveActivity}
           onClose={() => setModal(modal.returnTo ?? null)}
+          onDelete={
+            modal.activity
+              ? () =>
+                  setModal({
+                    kind: "delete",
+                    id: modal.activity!.id,
+                    returnTo: modal,
+                  })
+              : undefined
+          }
         />
       )}
       {modal?.kind === "commitment" && (
@@ -1070,6 +1168,7 @@ export default function App() {
               state.persona
                 ? `Schedule reset to ${PERSONAS[state.persona].name}’s demo data.`
                 : "Schedule reset.",
+              "Your changes are back.",
             )
             setModal(null)
             setTab("today")
@@ -1118,6 +1217,7 @@ export default function App() {
       {(modal?.kind === "setup" || (!state.onboarded && pendingSetup)) && (
         <SetupForm
           prefs={state.prefs}
+          gap={rightGap}
           onClose={() => {
             setModal(null)
             setPendingSetup(false)
@@ -1127,6 +1227,9 @@ export default function App() {
             change(
               { ...state, prefs, onboarded: true },
               "Planning preferences saved.",
+              state.onboarded
+                ? "Your earlier preferences are back."
+                : "Back to choosing a student.",
             )
             setPendingSetup(false)
             setModal(null)
@@ -1157,7 +1260,7 @@ export default function App() {
                   </p>
                   <p>
                     {sequence.remaining} min remaining · {sequence.walking} min
-                    total walking · +{sequence.extraTravel} min detour
+                    total walking · {detourLabel(sequence.extraTravel)}
                   </p>
                   <Button variant="primary" onClick={() => useFoundGap(g)}>
                     {moving ? "Move here" : "View this gap"}

@@ -5,6 +5,7 @@ import {
   allGaps,
   atLocation,
   evaluateSequence,
+  gapAtTime,
   travel,
 } from "./logic.ts"
 import {
@@ -187,6 +188,33 @@ export function gapTimeline(state: State, gap: Gap): GapTimeline {
       0,
       -(sequence?.remaining ?? raw.total - raw.travel - raw.buffer),
     ),
+  }
+}
+
+export type GapFigures = {
+  /** Clock time between the two commitments. */
+  total: number
+  /** The part of `total` after the planning clock (today only). */
+  left: number
+  /** Of what is left, after the direct walk and the arrival buffer. */
+  usable: number
+  /** After planned activities (and their walking) too. Equals `usable` with no plan. */
+  stillAvailable: number
+  planned: number
+  hasPlan: boolean
+}
+/** The one source for a gap's minutes, so every screen prints the same numbers. */
+export function gapFigures(state: State, gap: Gap): GapFigures {
+  const timeline = gapTimeline(state, gap)
+  const raw = timeline.gap
+  const now = raw.day === 0 ? gapAtTime(raw, state.now) : raw
+  return {
+    total: raw.total,
+    left: now.total,
+    usable: now.usable,
+    stillAvailable: timeline.available,
+    planned: timeline.planned,
+    hasPlan: state.assign[raw.key]?.kind === "act",
   }
 }
 
