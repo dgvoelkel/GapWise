@@ -169,7 +169,8 @@ export function TimeSummary({
   const total = g.next.start - g.prev.end
   const walking = timeline ? minutes("walking") : g.travel
   const buffer = timeline ? minutes("buffer") : g.buffer
-  const planned = minutes("activity")
+  const overflow = timeline?.sequence?.fit === "none"
+  const planned = overflow ? timeline!.planned : minutes("activity")
   const waiting = minutes("waiting")
   return (
     <section
@@ -192,6 +193,9 @@ export function TimeSummary({
           <span>− {walking} min walking</span>
           {waiting > 0 && <span>− {waiting} min opening wait</span>}
           <span>− {buffer} min buffer</span>
+          {overflow && timeline!.shortfall > 0 && (
+            <span>Short by {timeline!.shortfall} min</span>
+          )}
           <b>
             = {usable} min {term}
           </b>

@@ -327,9 +327,9 @@ export function evaluate(
   }
   return best!
 }
-export function rank(acts: Activity[], g: Gap, p: Prefs) {
+export function rank(acts: Activity[], g: Gap, p: Prefs, includeRest = false) {
   const ev = acts
-    .filter((a) => !a.done && !a.isRest)
+    .filter((a) => !a.done && (includeRest || !a.isRest))
     .map((a) => evaluate(a, g, p))
   return {
     fits: ev.filter((e) => e.fit !== "none").sort((a, b) => b.score - a.score),

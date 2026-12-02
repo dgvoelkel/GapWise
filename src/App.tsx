@@ -414,10 +414,13 @@ export default function App() {
     setModal(null)
   }
   const clearAssignment = (key: string) => {
+    const choice = state.assign[key]
+    const ids = choice?.kind === "act" ? assignmentIds(choice) : []
     const next = { ...state.assign }
     delete next[key]
     change(
-      { ...state, assign: next },
+      { ...state, assign: next,
+        acts: state.acts.map((a) => (ids.includes(a.id) ? { ...a, done: false } : a)) },
       "Gap choice removed. You can decide again.",
       restoredChoice(key),
     )
@@ -580,7 +583,9 @@ export default function App() {
     const planNote = (g?: Gap) => {
       const choice = g && next.assign[g.key]
       if (!g || choice?.kind !== "act") return ""
-      if (assignedSequence(next, g, choice).fit === "none") return ""
+      // Fixed when a planned activity no longer fits
+      if (assignedSequence(next, g, choice).fit === "none")
+        return ` ${planTitles(next, choice)} no longer fits before ${g.next.title}. Open Right Now to find another time.`
       const walk = assignmentIds(choice).length > 1 ? "their walks" : "its walk"
       return ` After ${planTitles(next, choice)} and ${walk}, ${gapFigures(next, g).stillAvailable} are still available.`
     }
@@ -593,8 +598,7 @@ export default function App() {
               afterUsable != null &&
               beforeUsable !== afterUsable
             ? `Usable time changed from ${beforeUsable} to ${afterUsable} minutes before ${after!.next.title}.${planNote(after)}`
-            : `${commitment.title} updated. Available gaps have been recalculated.`
-      }`,
+            : `${commitment.title} ${state.cs.some((x) => x.id === commitment.id) ? "updated" : "added"}. Available gaps have been recalculated.`      }`,
       undoLabel,
     )
     setModal(null)
@@ -1305,15 +1309,15 @@ export default function App() {
             </Field>
             <RangeInput
               aria-label="Planning time"
-              min={480}
-              max={1080}
+              min={420}
+              max={1320}
               step={5}
               value={state.now}
               onChange={(e) => changeTime(Number(e.target.value))}
             />
             <div className="section-heading small muted">
-              <span>8:00 AM</span>
-              <span>6:00 PM</span>
+              <span>7:00 AM</span>
+              <span>10:00 PM</span>
             </div>
             <Button variant="primary" onClick={() => setModal(null)}>
               Done
