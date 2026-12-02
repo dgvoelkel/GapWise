@@ -105,7 +105,7 @@ export default function MapPanel({
   // Numbered options: everything that fits, ranked, filtered by category.
   const ranked =
     optionGap && !(sequence && !free)
-      ? rank(activities, optionGap, state.prefs)
+      ? rank(activities, optionGap, state.prefs, filter === "rest")
       : { fits: [], no: [] }
   const options = ranked.fits
     .map((e) =>
@@ -376,7 +376,9 @@ export default function MapPanel({
           </span>
           <span>{gap.travel} min direct</span>
           <span>
-            {routeEvaluations.length && extra <= 1 ? (
+            {!routeEvaluations.length ? (
+              <b>Direct route</b>
+            ) : extra <= 1 ? (
               <b>On your way</b>
             ) : (
               <>

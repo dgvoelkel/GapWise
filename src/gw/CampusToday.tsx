@@ -42,7 +42,9 @@ export default function CampusToday({
           <h1>Right Now</h1>
           <p>
             {current
-              ? `You’re in ${current.title}. Your next gap starts at ${fmt(gap?.start ?? current.end)}.`
+              ? gap
+                ? `You’re in ${current.title}. Your next gap starts at ${fmt(gap.start)}.`
+                : `You’re in ${current.title} until ${fmt(current.end)}.`
               : upcoming
                 ? `Your next gap starts at ${fmt(gap.start)}.`
                 : "A little time. A realistic plan."}

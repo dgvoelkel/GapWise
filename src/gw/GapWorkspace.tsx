@@ -147,17 +147,23 @@ export function AssignmentCard({
           <FitBadge fit={sequence.fit} />
         )}
       </div>
-      {assignment.kind === "act" && (
-        <p className="muted small">
-          Scheduled at{" "}
-          {fmt(
-            sequence.evaluations[0]
-              ? departureOf(sequence.evaluations[0])
-              : Math.max(gap.prev.end, assignment.startAt ?? gap.prev.end),
-          )}
-          .
-        </p>
-      )}
+      {/* Show when to leave as well as when the activity starts, so the walk is
+          visible. Right Now used to show only the departure time as "Scheduled
+          at," which disagreed with Plan (pilot finding). */}
+      {assignment.kind === "act" && (() => {
+        const first = sequence.evaluations[0]
+        const leave = first
+          ? departureOf(first)
+          : Math.max(gap.prev.end, assignment.startAt ?? gap.prev.end)
+        const start = first ? leave + first.t1 : leave
+        return (
+          <p className="muted small">
+            {start > leave
+              ? `Leave at ${fmt(leave)} · Scheduled at ${fmt(start)}.`
+              : `Scheduled at ${fmt(start)}.`}
+          </p>
+        )
+      })()}
       {assignment.kind === "act" && !completed && (
         <p className={sequence.fit === "none" ? "warning-text" : "muted"}>
           {availableMinutes != null && sequence.fit !== "none"
